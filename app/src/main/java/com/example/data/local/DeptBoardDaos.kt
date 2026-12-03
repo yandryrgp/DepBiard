@@ -308,7 +308,7 @@ interface ComunidadDao {
 
 @Dao
 interface MensajeChatDao {
-    @Query("SELECT * FROM mensajes_chat WHERE chatId = :chatId AND eliminadoLocalmente = 0 ORDER BY fechaMillis ASC")
+    @Query("SELECT * FROM mensajes_chat WHERE chatId = :chatId AND eliminadoLocalmente = 0 ORDER BY fechaMillis ASC, id ASC")
     fun observarPorChat(chatId: String): Flow<List<MensajeChatEntity>>
 
     @Query("SELECT * FROM mensajes_chat WHERE chatId = :chatId")

@@ -8,6 +8,8 @@ import com.example.data.remote.supabase.SupabaseConfigProvider
 import com.example.data.remote.supabase.SupabasePublicacionDto
 import com.example.data.remote.supabase.SupabaseUsuarioDto
 import com.example.domain.model.RolUsuario
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -256,6 +258,41 @@ class SupabaseClientTest {
         assertEquals(
             "https://supabase.dept.local/storage/v1/object/public/deptboard/publicaciones/pub_1.jpg",
             urlPublica
+        )
+    }
+
+    @Test
+    fun `varias operaciones concurrentes comparten el cooldown cuando Auth responde 429`() = runTest {
+        val store = InMemorySupabaseSessionStore(
+            SupabaseAuthSession(
+                accessToken = "jwt_expirado",
+                refreshToken = "refresh_limitado",
+                userId = "uuid-yandry-1",
+                expiresAtEpochSec = (System.currentTimeMillis() / 1000L) - 10L
+            )
+        )
+        val refreshCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val client = buildClient(store) { req ->
+            if (req.url.encodedPath == "/auth/v1/token") {
+                refreshCalls.incrementAndGet()
+                429 to """{"error":"Request rate limit reached"}"""
+            } else {
+                200 to "[]"
+            }
+        }
+
+        (1..4).map {
+            async {
+                runCatching {
+                    client.selectList<SupabasePublicacionDto>("publicaciones", "select=*")
+                }
+            }
+        }.awaitAll()
+
+        assertEquals(
+            "Las operaciones que esperaban el Mutex no deben repetir el refresh tras un 429.",
+            1,
+            refreshCalls.get()
         )
     }
 }

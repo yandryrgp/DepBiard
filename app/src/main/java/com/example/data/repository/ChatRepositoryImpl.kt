@@ -511,9 +511,13 @@ class ChatRepositoryImpl @Inject constructor(
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
             val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+            val chat = chatDao.obtenerPorId(chatId)
             val mensaje = mensajeChatDao.obtenerPorId(mensajeId)
-            val puedeEliminar = usuario != null && usuario.activo &&
-                (usuario.rol == RolUsuario.ADMIN || (mensaje != null && usuario.coincideConAutor(mensaje.autorId)))
+            val esCreadorChat = chat?.creadorId?.let { creadorId ->
+                usuario?.coincideConAutor(creadorId) == true
+            } == true
+            val puedeEliminar = usuario != null && usuario.activo && mensaje != null &&
+                (usuario.rol == RolUsuario.ADMIN || esCreadorChat || usuario.coincideConAutor(mensaje.autorId))
             if (!puedeEliminar) {
                 return Result.failure(DeptBoardException.SinPermiso())
             }

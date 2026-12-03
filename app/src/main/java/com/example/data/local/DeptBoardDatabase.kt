@@ -193,6 +193,7 @@ abstract class DeptBoardDatabase : RoomDatabase() {
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `chats` ADD COLUMN `creadorId` TEXT")
+                db.execSQL("UPDATE chats SET creadorId = (SELECT creadorId FROM comunidades WHERE comunidades.id = chats.comunidadId) WHERE tipo = 'COMUNIDAD' AND comunidadId IS NOT NULL AND EXISTS (SELECT 1 FROM comunidades WHERE comunidades.id = chats.comunidadId)")
             }
         }
     }

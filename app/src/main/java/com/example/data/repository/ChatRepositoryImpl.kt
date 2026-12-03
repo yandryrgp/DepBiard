@@ -147,7 +147,7 @@ class ChatRepositoryImpl @Inject constructor(
                     runCatching {
                         val remotos = supabase.selectList<SupabaseMensajeChatDto>(
                             table = Constantes.TABLA_MENSAJES_CHAT,
-                            query = "select=*&chat_id=eq.${supabase.encodeQuery(chatId)}&order=fecha_millis.asc"
+                            query = "select=*&chat_id=eq.${supabase.encodeQuery(chatId)}&order=fecha_millis.asc,id.asc"
                         ).map { it.toDomain() }
                         syncReconciler.reconciliarMensajes(
                             chatId = chatId,
@@ -296,6 +296,7 @@ class ChatRepositoryImpl @Inject constructor(
             val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
 
             localDb.withTransaction {
+                val fechaMensaje = siguienteFechaMensaje(chatId, ahora)
                 mensajeChatDao.upsert(
                     MensajeChatEntity(
                         id = nuevoId,
@@ -304,7 +305,7 @@ class ChatRepositoryImpl @Inject constructor(
                         texto = texto,
                         tipo = TipoMensaje.TEXTO.name,
                         url = null,
-                        fechaMillis = ahora,
+                        fechaMillis = fechaMensaje,
                         syncStatus = estadoInicial.name,
                         eliminadoLocalmente = false,
                         updatedAtMillis = ahora
@@ -313,7 +314,7 @@ class ChatRepositoryImpl @Inject constructor(
                 chatDao.actualizarUltimoMensaje(
                     chatId = chatId,
                     texto = texto,
-                    fechaMillis = ahora,
+                    fechaMillis = fechaMensaje,
                     autorId = uid,
                     updatedAt = ahora
                 )
@@ -372,6 +373,7 @@ class ChatRepositoryImpl @Inject constructor(
             val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
 
             localDb.withTransaction {
+                val fechaMensaje = siguienteFechaMensaje(chatId, ahora)
                 mensajeChatDao.upsert(
                     MensajeChatEntity(
                         id = mensajeId,
@@ -380,7 +382,7 @@ class ChatRepositoryImpl @Inject constructor(
                         texto = pieLimpio,
                         tipo = TipoMensaje.IMAGEN.name,
                         url = urlImagen,
-                        fechaMillis = ahora,
+                        fechaMillis = fechaMensaje,
                         syncStatus = estadoInicial.name,
                         eliminadoLocalmente = false,
                         updatedAtMillis = ahora
@@ -390,7 +392,7 @@ class ChatRepositoryImpl @Inject constructor(
                 chatDao.actualizarUltimoMensaje(
                     chatId = chatId,
                     texto = preview,
-                    fechaMillis = ahora,
+                    fechaMillis = fechaMensaje,
                     autorId = uid,
                     updatedAt = ahora
                 )
@@ -428,6 +430,11 @@ class ChatRepositoryImpl @Inject constructor(
             logSupabaseError(e, OperationType.CREATE, "${Constantes.TABLA_MENSAJES_CHAT}/$mensajeId", supabase.currentUserId)
             Result.failure(e)
         }
+    }
+
+    private suspend fun siguienteFechaMensaje(chatId: String, ahora: Long): Long {
+        val ultimaFecha = mensajeChatDao.obtenerPorChatOnce(chatId).maxOfOrNull { it.fechaMillis }
+        return maxOf(ahora, (ultimaFecha ?: 0L) + 1L)
     }
 
     override suspend fun eliminarMensaje(chatId: String, mensajeId: String): Result<Unit> {

@@ -743,13 +743,29 @@ class SyncManager @Inject constructor(
                     op.ownerLocalUid,
                     remoteUid
                 )
+                val miembrosEnviados = miembrosMapeados.take(100)
+                val remoteUidSesion = supabase.currentUserId ?: remoteUid
+                registrarLog(
+                    "DEBUG",
+                    "CHAT_RLS",
+                    "Preparando CREATE: chatId=${op.entityId}, " +
+                        "ownerLocalUid=${op.ownerLocalUid}, " +
+                        "remoteUidSesion=${remoteUidSesion}, " +
+                        "remoteUidProceso=${remoteUid}, " +
+                        "payloadCreadorId=${payload.creadorId}, " +
+                        "creadorRemoto=${creadorRemoto}, " +
+                        "tipo=${payload.tipo}, " +
+                        "miembrosEnviados=${miembrosEnviados}, " +
+                        "miembroIncluyeSesion=${remoteUidSesion in miembrosEnviados}, " +
+                        "creadorCoincideSesion=${creadorRemoto == remoteUidSesion}"
+                )
                 supabase.upsertUnit(
                     table = Constantes.TABLA_CHATS,
                     body = SupabaseChatDto(
                         id = op.entityId,
                         nombre = payload.nombre,
                         tipo = payload.tipo,
-                        miembros = miembrosMapeados.take(100),
+                        miembros = miembrosEnviados,
                         comunidadId = payload.comunidadId?.takeIf { it.isNotBlank() },
                         creadorId = creadorRemoto
                     ),

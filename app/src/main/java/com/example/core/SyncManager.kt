@@ -744,6 +744,7 @@ class SyncManager @Inject constructor(
                     if (existente != null) return
                 }
                 val miembrosMapeados = mapearListaUuids(payload.miembros, op.ownerLocalUid, remoteUid)
+                val creadorRemoto = payload.creadorId?.let { resolverUuidUsuario(it, op.ownerLocalUid, remoteUid) }
                 supabase.upsertUnit(
                     table = Constantes.TABLA_CHATS,
                     body = SupabaseChatDto(
@@ -751,7 +752,8 @@ class SyncManager @Inject constructor(
                         nombre = payload.nombre,
                         tipo = payload.tipo,
                         miembros = miembrosMapeados.take(100),
-                        comunidadId = payload.comunidadId?.takeIf { it.isNotBlank() }
+                        comunidadId = payload.comunidadId?.takeIf { it.isNotBlank() },
+                        creadorId = creadorRemoto
                     ),
                     onConflict = "id"
                 )

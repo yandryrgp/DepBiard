@@ -541,14 +541,14 @@ CREATE OR REPLACE FUNCTION public.proteger_creador_chat()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = public
-AS $
+AS $proteger_creador$
 BEGIN
     IF OLD.creador_id IS DISTINCT FROM NEW.creador_id THEN
         RAISE EXCEPTION 'EL_CREADOR_DEL_CHAT_NO_SE_PUEDE_CAMBIAR';
     END IF;
     RETURN NEW;
 END;
-$;
+$proteger_creador$;
 
 DROP TRIGGER IF EXISTS trg_proteger_creador_chat ON public.chats;
 CREATE TRIGGER trg_proteger_creador_chat

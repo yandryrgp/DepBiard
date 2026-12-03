@@ -74,7 +74,7 @@ class SupabaseClient @Inject constructor(
             throw DeptBoardException.ErrorRemoto(
                 400,
                 "email_confirmation_required",
-                "Tu servidor Supabase requiere confirmación por correo. Activa GOTRUE_MAILER_AUTOCONFIRM=true."
+                "Tu proyecto Supabase requiere confirmación por correo. Desactiva 'Confirm email' en Authentication → Providers → Email (o activa GOTRUE_MAILER_AUTOCONFIRM=true)."
             )
         }
         val session = dto.toAuthSession()

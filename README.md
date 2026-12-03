@@ -4,29 +4,25 @@ Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Hilt + Roo
 
 ---
 
-## 1. Despliegue de Supabase Autohospedado
+## 1. Configuración de Supabase (Web en supabase.com)
 
-La arquitectura remota sustituye Firebase por una instancia de **Supabase Autohospedado** (PostgreSQL + GoTrue + PostgREST + Realtime + Storage + Kong), accesible en redes locales, VPS o intranet sin depender de servicios bloqueados regionalmente.
+La app se conecta directamente a **Supabase** (`https://<tu-proyecto>.supabase.co`) mediante Auth, PostgREST, Realtime WebSocket y Storage, compatible tanto con **Supabase Cloud** (`https://supabase.com`) como con una instancia autohospedada opcional.
 
-### 1.1 Configuración requerida en el servidor Supabase
+### 1.1 Pasos en la página web de Supabase (`https://supabase.com`)
 
-1. **Despliega Supabase vía Docker Compose / Coolify / VPS** (Kong escuchando en HTTPS o en HTTP de red local/intranet).
-2. **Configura GoTrue (Auth) sin confirmación por correo**, ya que los usuarios utilizan correos sintéticos internos (`{username}@deptboard.local`):
-   ```env
-   GOTRUE_MAILER_AUTOCONFIRM=true
-   GOTRUE_DISABLE_SIGNUP=false
-   ```
-3. **Ejecuta el script SQL del proyecto** en el **SQL Editor** de Supabase Studio o mediante `psql`:
-   ```bash
-   psql "$DATABASE_URL" -f supabase/schema.sql
-   ```
-   El archivo [`supabase/schema.sql`](supabase/schema.sql) crea de forma idempotente:
-   - Tablas `usuarios`, `perfiles_publicos`, `invitaciones`, `publicaciones`, `comentarios`, `chats`, `mensajes_chat`, `historias` y `comunidades`.
-   - Triggers automáticos (`trg_sync_perfil_publico` y `trg_actualizar_ultimo_mensaje_chat`).
-   - Funciones RPC atómicas `SECURITY DEFINER`: `reclamar_invitacion`, `bootstrap_admin_inicial`, `registrar_vista_historia` y `agregar_grupo_comunidad`.
-   - Políticas **Row Level Security (RLS)** para todas las tablas.
-   - Publicación en `supabase_realtime` para todas las tablas sincronizadas.
-   - Bucket público de Storage `deptboard` (límite 20 MB) con políticas RLS de escritura/borrado.
+1. **Crea un proyecto nuevo** en [supabase.com](https://supabase.com/) (Plan Free gratuito).
+2. **Desactiva la confirmación por correo** *(obligatorio, porque los usuarios usan correos internos `@deptboard.local`)*:
+   - En el menú izquierdo ve a **Authentication → Sign In / Providers → Email**.
+   - Desactiva la casilla **Confirm email** y pulsa **Save**.
+3. **Crea las tablas, permisos y Storage**:
+   - Ve a **SQL Editor → New query**.
+   - Copia todo el contenido de [`supabase/schema.sql`](supabase/schema.sql), pégalo y pulsa **Run**.
+   - Esto crea todas las tablas (`usuarios`, `perfiles_publicos`, `invitaciones`, `publicaciones`, `comentarios`, `chats`, `mensajes_chat`, `historias`, `comunidades`), políticas **RLS**, funciones RPC (`reclamar_invitacion`, `bootstrap_admin_inicial`, `registrar_vista_historia`, `agregar_grupo_comunidad`), **Realtime** y el bucket de Storage `deptboard`.
+4. **Obtén el enlace y la clave**:
+   - Ve a **Project Settings → API** (o **Data API** / **API Keys**).
+   - Copia **Project URL** (`https://xxxxxxxx.supabase.co`) y la clave pública **`anon` `public`**.
+
+*(Opcional: si algún día deseas alojarlo sin Internet en tu propia red con Docker, tienes los scripts `supabase/setup-supabase.ps1` y `supabase/setup-supabase.sh`).*
 
 ---
 
@@ -34,12 +30,11 @@ La arquitectura remota sustituye Firebase por una instancia de **Supabase Autoho
 
 La app lee `SUPABASE_URL` y `SUPABASE_ANON_KEY` en tiempo de compilación mediante **Secrets Gradle Plugin → `BuildConfig`** (plantilla en `.env.example`).
 
-1. Abre el panel **Secrets** de Google AI Studio (o define `.env` local basado en `.env.example`, sin subir `.env` al repositorio).
-2. Define las dos variables:
-   - `SUPABASE_URL`: URL base de tu servidor Kong/Supabase (ejemplo: `https://supabase.mi-empresa.cu` o `http://192.168.1.50:8000`).
-   - `SUPABASE_ANON_KEY`: clave pública `anon` JWT generada para tu instancia Supabase.
-3. **Uso en red local / HTTP sin TLS**: `app/src/main/res/xml/network_security_config.xml` autoriza tráfico HTTP en claro para el desarrollo y despliegue en intranet LAN (`usesCleartextTraffic` controlado por configuración de seguridad de red). Para producción abierta se recomienda HTTPS con certificado válido.
-4. **Advertencia de seguridad**: `SUPABASE_ANON_KEY` se compila dentro del APK y puede extraerse mediante descompilación. Toda la protección de roles, usuarios activos, invitaciones y escritura recae obligatoriamente en las políticas **RLS** de PostgreSQL definidas en `supabase/schema.sql`.
+1. Abre el panel **Secrets** de Google AI Studio (o `.env` local sin subirlo al repositorio).
+2. Añade estas dos variables con los datos copiados de **Project Settings → API**:
+   - `SUPABASE_URL`: tu **Project URL** (ejemplo: `https://abcdefghijklmnop.supabase.co`).
+   - `SUPABASE_ANON_KEY`: tu clave **`anon` `public`** de Supabase.
+3. **Advertencia de seguridad**: `SUPABASE_ANON_KEY` se compila dentro del APK y puede extraerse mediante descompilación. Toda la protección de roles, usuarios activos, invitaciones y escritura recae obligatoriamente en las políticas **RLS** de PostgreSQL definidas en `supabase/schema.sql`.
 
 ---
 

@@ -141,6 +141,10 @@ class ChatViewModel @Inject constructor(
 
     private val _chatActivoId = MutableStateFlow<String?>(null)
 
+    val chatActivo: StateFlow<Chat?> = combine(_chatActivoId, chatsBaseFlow) { id, resultado ->
+        if (id.isNullOrBlank()) null else resultado.getOrNull()?.firstOrNull { it.id == id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val mensajesState: StateFlow<MensajesUiState> = _chatActivoId
         .flatMapLatest { chatId ->
@@ -344,6 +348,23 @@ class PerfilViewModel @Inject constructor(
                 }
                 .onFailure { error ->
                     _uiState.update { it.copy(mensajeError = SupabaseErrorMapper.mapearError(error)) }
+                }
+        }
+    }
+
+    fun quitarFotoPerfil(nombreVisibleActual: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(cargandoGuardado = true, mensajeError = null, mensajeExito = null) }
+            usuarioRepository.actualizarPerfil(nombreVisibleActual, null)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(cargandoGuardado = false, mensajeExito = "Foto de perfil eliminada")
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(cargandoGuardado = false, mensajeError = SupabaseErrorMapper.mapearError(error))
+                    }
                 }
         }
     }

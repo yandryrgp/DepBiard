@@ -77,7 +77,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import com.example.data.remote.supabase.SupabaseSqlScript
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -474,7 +473,7 @@ fun DialogoDiagnosticoSync(
                     }
                 }
                 HorizontalDivider()
-                var sqlCopiado by remember { mutableStateOf(false) }
+                var diagnosticoCopiado by remember { mutableStateOf(false) }
                 val clipboardManager = LocalClipboardManager.current
 
                 Surface(
@@ -487,30 +486,70 @@ fun DialogoDiagnosticoSync(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Base de Datos Supabase (Esquema y Permisos)",
+                            text = "Informe de diagnóstico",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = "Si ves errores de permiso (permission denied) o tablas faltantes, copia el script SQL y ejecútalo en Supabase > SQL Editor > New query > Run.",
+                            text = "Copia el estado de conexión, configuración, contadores, último error y todos los eventos registrados para compartir el diagnóstico. No copia el script SQL ni credenciales.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         OutlinedButton(
                             onClick = {
-                                clipboardManager.setText(AnnotatedString(SupabaseSqlScript.SCRIPT_SQL))
-                                sqlCopiado = true
+                                val informe = buildString {
+                                    appendLine("DEPTBOARD - INFORME DE DIAGNÓSTICO")
+                                    appendLine("Generado: ${DateFormatter.formatearFechaHora(System.currentTimeMillis())}")
+                                    appendLine()
+                                    appendLine("=== CONFIGURACIÓN ===")
+                                    appendLine("Servidor configurado: ${configStatus.servidorConfigurado}")
+                                    appendLine("URL del servidor: ${configStatus.serverUrl.ifBlank { "No configurada" }}")
+                                    appendLine("Paquete Android: ${configStatus.applicationId}")
+                                    appendLine("Bucket Storage: ${configStatus.storageBucket.ifBlank { "No configurado" }}")
+                                    appendLine("Sesión Auth: ${if (configStatus.supabaseUserId.isNullOrBlank()) "No iniciada" else "Activa"}")
+                                    appendLine("UID Supabase: ${configStatus.supabaseUserId ?: "No disponible"}")
+                                    appendLine("Realtime: ${if (configStatus.realtimeActivo) "Conectado" else "Desconectado / Polling"}")
+                                    appendLine()
+                                    appendLine("=== ESTADO DE SINCRONIZACIÓN ===")
+                                    appendLine("Red: ${if (syncSummary.estaConectado) "Conectada" else "Sin conexión"}")
+                                    appendLine("Cuenta vinculada: ${syncSummary.cuentaVinculada}")
+                                    appendLine("Sincronizando: ${syncSummary.sincronizando}")
+                                    appendLine("Pendientes: ${syncSummary.pendientesCount}")
+                                    appendLine("Subidas pendientes: ${syncSummary.subidasPendientesCount}")
+                                    appendLine("Esperando autenticación: ${syncSummary.esperandoAuthCount}")
+                                    appendLine("Errores/fallidos: ${syncSummary.erroresCount}")
+                                    appendLine("Última sincronización: ${syncSummary.ultimaSincronizacionMillis?.let(DateFormatter::formatearFechaHora) ?: "Nunca"}")
+                                    appendLine("Último error: ${syncSummary.ultimoError ?: "Ninguno"}")
+                                    appendLine()
+                                    appendLine("=== NOTAS DE CONFIGURACIÓN ===")
+                                    if (configStatus.notas.isEmpty()) appendLine("Sin notas.")
+                                    configStatus.notas.forEach { appendLine("- $it") }
+                                    appendLine()
+                                    appendLine("=== REGISTRO COMPLETO (${logs.size} eventos) ===")
+                                    if (logs.isEmpty()) {
+                                        appendLine("No hay eventos registrados.")
+                                    } else {
+                                        logs.forEach { entry ->
+                                            appendLine("[${DateFormatter.formatearFechaHora(entry.timestampMillis)}] [${entry.nivel}] [${entry.origen}] ${entry.mensaje}")
+                                        }
+                                    }
+                                }
+                                val seguro = informe
+                                    .replace(Regex("(?i)(access_token|refresh_token|authorization|apikey|api_key)\\s*[:=]\\s*[^\\s,;]+"), "$1=[REDACTADO]")
+                                    .replace(Regex("(?i)Bearer\\s+[^\\s]+"), "Bearer [REDACTADO]")
+                                clipboardManager.setText(AnnotatedString(seguro))
+                                diagnosticoCopiado = true
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("copiar_sql_button")
+                            modifier = Modifier.fillMaxWidth().testTag("copiar_diagnostico_button")
                         ) {
                             Icon(
-                                imageVector = if (sqlCopiado) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                imageVector = if (diagnosticoCopiado) Icons.Filled.Check else Icons.Filled.ContentCopy,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (sqlCopiado) "¡Script SQL copiado!" else "Copiar script SQL para Supabase")
+                            Text(if (diagnosticoCopiado) "¡Diagnóstico copiado!" else "Copiar diagnóstico completo")
                         }
                     }
                 }

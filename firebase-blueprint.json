@@ -1,0 +1,138 @@
+{
+  "entities": {
+    "Usuario": {
+      "title": "Usuario",
+      "description": "Cuenta departamental con datos mínimos (sin PII sensible)",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "rol": { "type": "string", "enum": ["ADMIN", "EDITOR", "MIEMBRO"] },
+        "fechaAlta": { "type": "string", "format": "date-time" },
+        "activo": { "type": "boolean" },
+        "nombreVisible": { "type": "string" },
+        "fotoUrl": { "type": "string" },
+        "fcmToken": { "type": "string" }
+      },
+      "required": ["username", "rol", "fechaAlta", "activo"]
+    },
+    "PerfilPublico": {
+      "title": "PerfilPublico",
+      "description": "Proyección pública mínima para mostrar autores en muro y chat",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "nombreVisible": { "type": "string" },
+        "fotoUrl": { "type": "string" },
+        "rol": { "type": "string", "enum": ["ADMIN", "EDITOR", "MIEMBRO"] }
+      },
+      "required": ["username", "rol"]
+    },
+    "Publicacion": {
+      "title": "Publicacion",
+      "description": "Publicación oficial del muro departamental",
+      "type": "object",
+      "properties": {
+        "autorId": { "type": "string" },
+        "titulo": { "type": "string" },
+        "texto": { "type": "string" },
+        "tipo": { "type": "string", "enum": ["FOTO", "DOCUMENTO", "ENLACE", "TEXTO"] },
+        "url": { "type": "string" },
+        "categoria": { "type": "string", "enum": ["OFICIAL", "AVISO", "ENLACE", "DOCUMENTACION"] },
+        "fecha": { "type": "string", "format": "date-time" },
+        "destacada": { "type": "boolean" }
+      },
+      "required": ["autorId", "titulo", "texto", "tipo", "categoria", "fecha", "destacada"]
+    },
+    "Comentario": {
+      "title": "Comentario",
+      "description": "Comentario en una publicación del muro oficial",
+      "type": "object",
+      "properties": {
+        "publicacionId": { "type": "string" },
+        "autorId": { "type": "string" },
+        "texto": { "type": "string" },
+        "fecha": { "type": "string", "format": "date-time" }
+      },
+      "required": ["publicacionId", "autorId", "texto", "fecha"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Canal de chat general o de equipo",
+      "type": "object",
+      "properties": {
+        "nombre": { "type": "string" },
+        "tipo": { "type": "string", "enum": ["GENERAL", "EQUIPO"] },
+        "miembros": { "type": "array" }
+      },
+      "required": ["nombre", "tipo", "miembros"]
+    },
+    "MensajeChat": {
+      "title": "MensajeChat",
+      "description": "Mensaje en tiempo real dentro de un chat",
+      "type": "object",
+      "properties": {
+        "autorId": { "type": "string" },
+        "texto": { "type": "string" },
+        "tipo": { "type": "string", "enum": ["TEXTO", "IMAGEN"] },
+        "url": { "type": "string" },
+        "fecha": { "type": "string", "format": "date-time" }
+      },
+      "required": ["autorId", "texto", "tipo", "fecha"]
+    },
+    "Invitacion": {
+      "title": "Invitacion",
+      "description": "Código cerrado de invitación para altas de usuario",
+      "type": "object",
+      "properties": {
+        "creadaPor": { "type": "string" },
+        "usada": { "type": "boolean" },
+        "fechaExpiracion": { "type": "string", "format": "date-time" },
+        "rolAsignado": { "type": "string", "enum": ["ADMIN", "EDITOR", "MIEMBRO"] }
+      },
+      "required": ["creadaPor", "usada", "fechaExpiracion", "rolAsignado"]
+    },
+    "Registro": {
+      "title": "Registro",
+      "description": "Vínculo atómico entre usuario recién creado e invitación reclamada",
+      "type": "object",
+      "properties": {
+        "codigo": { "type": "string" }
+      },
+      "required": ["codigo"]
+    }
+  },
+  "firestore": {
+    "/usuarios/{uid}": {
+      "schema": { "$ref": "#/entities/Usuario" },
+      "description": "Perfil privado mínimo y rol del usuario"
+    },
+    "/perfiles_publicos/{uid}": {
+      "schema": { "$ref": "#/entities/PerfilPublico" },
+      "description": "Nombre visible y avatar público para autores de muro y chat"
+    },
+    "/publicaciones/{pubId}": {
+      "schema": { "$ref": "#/entities/Publicacion" },
+      "description": "Publicaciones oficiales del departamento"
+    },
+    "/comentarios/{comId}": {
+      "schema": { "$ref": "#/entities/Comentario" },
+      "description": "Comentarios sobre publicaciones del muro"
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Salas de chat general y de equipo"
+    },
+    "/chats/{chatId}/mensajes/{msgId}": {
+      "schema": { "$ref": "#/entities/MensajeChat" },
+      "description": "Mensajes en tiempo real de un chat"
+    },
+    "/invitaciones/{codigo}": {
+      "schema": { "$ref": "#/entities/Invitacion" },
+      "description": "Códigos de invitación de un solo uso con expiración y rol"
+    },
+    "/registros/{uid}": {
+      "schema": { "$ref": "#/entities/Registro" },
+      "description": "Auditoría atómica para validar invitación al crear usuario"
+    }
+  }
+}

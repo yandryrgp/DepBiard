@@ -1,0 +1,6 @@
+{
+  "name": "DeptBoard",
+  "description": "Aplicación interna de comunicación departamental con muro oficial, chat en tiempo real, roles e invitaciones cerradas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

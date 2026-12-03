@@ -1,0 +1,62 @@
+rules_version = '2';
+
+// Reglas de seguridad para Firebase Storage de DeptBoard.
+// Nota arquitectónica: firestore.get() en Storage Rules solo consulta la base "(default)"
+// en proyectos estándar; si usas base de datos con nombre personalizado, el control fino de rol
+// para publicaciones se complementa validando el usuario autenticado y la ruta.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Denegar cualquier ruta no declarada explícitamente.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Verifica que la petición procede de una sesión autenticada.
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Limita el tamaño de imágenes a 10 MB y verifica tipo MIME de imagen.
+    function isValidImage() {
+      return request.resource != null &&
+             request.resource.size <= 10 * 1024 * 1024 &&
+             request.resource.contentType.matches('image/.*');
+    }
+
+    // Limita documentos adjuntos (PDF, Word o imagen) a 20 MB.
+    function isValidPublicationFile() {
+      return request.resource != null &&
+             request.resource.size <= 20 * 1024 * 1024 &&
+             (
+               request.resource.contentType.matches('image/.*') ||
+               request.resource.contentType == 'application/pdf' ||
+               request.resource.contentType == 'application/msword' ||
+               request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+             );
+    }
+
+    // Fotos de perfil: cualquier usuario autenticado lee; solo el propietario sube/reemplaza su foto.
+    match /perfiles/{uid} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidImage();
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Archivos de publicaciones oficiales: lectura para autenticados; subida validada en tamaño/MIME.
+    // Si tu proyecto usa la base Firestore "(default)", puedes añadir:
+    // firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.rol in ['ADMIN', 'EDITOR']
+    match /publicaciones/{pubId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidPublicationFile();
+      allow delete: if isSignedIn();
+    }
+
+    // Imágenes enviadas en el chat: solo usuarios autenticados leen y suben imágenes válidas.
+    match /chats/{chatId}/{mensajeId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidImage();
+      allow delete: if isSignedIn();
+    }
+  }
+}

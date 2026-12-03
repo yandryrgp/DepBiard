@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DeptBoard</string>
+    <string name="app_tagline">Comunicación interna del departamento</string>
+
+    <!-- Notificaciones FCM -->
+    <string name="fcm_channel_id">deptboard_notifications</string>
+    <string name="fcm_channel_name">Avisos y Chat del Departamento</string>
+    <string name="fcm_channel_description">Notificaciones de publicaciones oficiales y mensajes del chat departamental</string>
+    <string name="notificacion_permiso_titulo">Activa las notificaciones</string>
+    <string name="notificacion_permiso_mensaje">Recibe avisos de publicaciones oficiales y mensajes del equipo en tiempo real.</string>
+    <string name="notificacion_permiso_activar">Permitir</string>
+
+    <!-- Conectividad y estados comunes -->
+    <string name="estado_sin_conexion">Modo sin conexión activo. Los cambios se guardan localmente en el dispositivo.</string>
+    <string name="estado_cargando">Cargando información…</string>
+    <string name="accion_reintentar">Reintentar</string>
+    <string name="accion_cancelar">Cancelar</string>
+    <string name="accion_confirmar">Confirmar</string>
+    <string name="accion_guardar">Guardar</string>
+    <string name="accion_eliminar">Eliminar</string>
+    <string name="accion_volver">Volver</string>
+
+    <!-- Autenticación: Login y Registro -->
+    <string name="login_titulo">Bienvenido a DeptBoard</string>
+    <string name="login_subtitulo">Accede con tu usuario departamental</string>
+    <string name="campo_username">Nombre de usuario</string>
+    <string name="campo_username_ayuda">Solo minúsculas, números y guion bajo (3-20)</string>
+    <string name="campo_password">Contraseña</string>
+    <string name="campo_codigo_invitacion">Código de invitación</string>
+    <string name="accion_iniciar_sesion">Iniciar sesión</string>
+    <string name="accion_ir_a_registro">¿Tienes código de invitación? Regístrate</string>
+    <string name="accion_mostrar_password">Mostrar contraseña</string>
+    <string name="accion_ocultar_password">Ocultar contraseña</string>
+    <string name="login_recuperacion_info">¿Olvidaste tu contraseña? Solicita al administrador del departamento que regenere tu acceso.</string>
+    <string name="error_login_generico">Usuario o contraseña incorrectos</string>
+
+    <string name="registro_titulo">Crear cuenta cerrada</string>
+    <string name="registro_subtitulo">Necesitas un código de invitación emitido por un administrador.</string>
+    <string name="accion_crear_cuenta">Crear cuenta</string>
+    <string name="accion_volver_login">¿Ya tienes cuenta? Inicia sesión</string>
+
+    <!-- Navegación principal -->
+    <string name="nav_muro">Muro</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_perfil">Perfil</string>
+    <string name="nav_admin">Panel Admin</string>
+
+    <!-- Muro Oficial -->
+    <string name="muro_titulo">Muro oficial</string>
+    <string name="muro_buscar_hint">Buscar por título o contenido…</string>
+    <string name="muro_todas_categorias">Todas</string>
+    <string name="muro_vacio_titulo">Sin publicaciones todavía</string>
+    <string name="muro_vacio_subtitulo">Cuando un administrador o editor publique un aviso oficial, aparecerá aquí.</string>
+    <string name="muro_nueva_publicacion">Nueva publicación</string>
+    <string name="badge_destacada">Destacada</string>
+
+    <!-- Crear Publicación -->
+    <string name="crear_pub_titulo">Nueva publicación</string>
+    <string name="crear_pub_tipo">Tipo de contenido</string>
+    <string name="crear_pub_categoria">Categoría</string>
+    <string name="crear_pub_campo_titulo">Título</string>
+    <string name="crear_pub_campo_texto">Contenido o descripción</string>
+    <string name="crear_pub_campo_enlace">Enlace externo (https://…)</string>
+    <string name="crear_pub_seleccionar_foto">Seleccionar imagen</string>
+    <string name="crear_pub_seleccionar_documento">Seleccionar PDF o Word</string>
+    <string name="crear_pub_subiendo">Subiendo archivo…</string>
+    <string name="crear_pub_publicar">Publicar en el muro</string>
+
+    <!-- Detalle Publicación -->
+    <string name="detalle_pub_titulo">Detalle de publicación</string>
+    <string name="detalle_pub_abrir_enlace">Abrir enlace</string>
+    <string name="detalle_pub_abrir_documento">Abrir documento</string>
+    <string name="detalle_pub_destacar">Destacar</string>
+    <string name="detalle_pub_quitar_destacada">Quitar destacada</string>
+    <string name="detalle_pub_eliminar_titulo">Eliminar publicación</string>
+    <string name="detalle_pub_eliminar_mensaje">Esta acción eliminará la publicación de forma permanente.</string>
+    <string name="detalle_pub_comentarios">Comentarios</string>
+    <string name="detalle_pub_sin_comentarios">Aún no hay comentarios. Sé el primero en opinar.</string>
+    <string name="detalle_pub_escribir_comentario">Escribe un comentario…</string>
+    <string name="detalle_pub_enviar_comentario">Enviar comentario</string>
+
+    <!-- Chat -->
+    <string name="chat_titulo">Chat departamental</string>
+    <string name="chat_lista_vacia">No tienes chats disponibles.</string>
+    <string name="chat_nuevo_equipo">Nuevo chat de equipo</string>
+    <string name="chat_mensajes_vacio">No hay mensajes aún. ¡Inicia la conversación!</string>
+    <string name="chat_escribir_mensaje">Escribe un mensaje…</string>
+    <string name="chat_adjuntar_imagen">Adjuntar imagen</string>
+    <string name="chat_enviar">Enviar</string>
+    <string name="chat_subiendo_imagen">Enviando imagen…</string>
+
+    <!-- Perfil -->
+    <string name="perfil_titulo">Mi perfil</string>
+    <string name="perfil_nombre_visible">Nombre visible (opcional)</string>
+    <string name="perfil_nombre_visible_hint">Si se deja vacío se mostrará tu @usuario</string>
+    <string name="perfil_rol">Rol asignado</string>
+    <string name="perfil_cambiar_foto">Cambiar foto de perfil</string>
+    <string name="perfil_guardar">Guardar perfil</string>
+    <string name="perfil_cambiar_password">Cambiar contraseña</string>
+    <string name="perfil_password_actual">Contraseña actual</string>
+    <string name="perfil_password_nueva">Nueva contraseña</string>
+    <string name="perfil_cerrar_sesion">Cerrar sesión</string>
+    <string name="perfil_ir_admin">Abrir Panel de Administración</string>
+    <string name="perfil_guardado_ok">Perfil actualizado correctamente</string>
+    <string name="perfil_password_ok">Contraseña actualizada correctamente</string>
+
+    <!-- Panel Admin -->
+    <string name="admin_titulo">Administración</string>
+    <string name="admin_tab_usuarios">Usuarios</string>
+    <string name="admin_tab_invitaciones">Invitaciones</string>
+    <string name="admin_tab_moderacion">Moderación</string>
+    <string name="admin_generar_codigo">Generar código</string>
+    <string name="admin_ver_qr">Ver QR</string>
+    <string name="admin_qr_titulo">Código QR de Invitación</string>
+    <string name="admin_qr_instrucciones">Muestra este código QR para que el nuevo usuario lo escanee, o cópialo.</string>
+    <string name="registro_escanear_qr">Escanear QR de invitación</string>
+    <string name="admin_estado_activo">Activo</string>
+    <string name="admin_estado_inactivo">Desactivado</string>
+    <string name="admin_codigo_copiado">Código copiado al portapapeles</string>
+    <string name="admin_usuario_desactivado_aviso">Tu cuenta ha sido desactivada por un administrador.</string>
+</resources>

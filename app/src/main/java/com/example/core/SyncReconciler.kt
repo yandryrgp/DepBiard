@@ -280,7 +280,7 @@ class SyncReconciler @Inject constructor(
 
             val ultimoMensaje = mensajeChatDao.obtenerPorChatOnce(chatId)
                 .filter { !it.eliminadoLocalmente }
-                .maxByOrNull { it.fechaMillis }
+                .maxWithOrNull(compareBy({ it.fechaMillis }, { it.id }))
             if (ultimoMensaje != null) {
                 val preview = if (ultimoMensaje.tipo == TipoMensaje.IMAGEN.name && ultimoMensaje.texto.isBlank()) {
                     "Foto"

@@ -589,7 +589,21 @@ CREATE POLICY mensajes_insert ON public.mensajes_chat
 
 DROP POLICY IF EXISTS mensajes_delete ON public.mensajes_chat;
 CREATE POLICY mensajes_delete ON public.mensajes_chat
-    FOR DELETE USING (public.es_admin() OR (public.es_usuario_activo() AND autor_id = auth.uid()));
+    FOR DELETE USING (
+        public.es_admin()
+        OR (
+            public.es_usuario_activo()
+            AND (
+                autor_id = auth.uid()
+                OR EXISTS (
+                    SELECT 1
+                    FROM public.chats c
+                    WHERE c.id = mensajes_chat.chat_id
+                      AND c.creador_id = auth.uid()
+                )
+            )
+        )
+    );
 
 -- historias
 DROP POLICY IF EXISTS historias_select ON public.historias;

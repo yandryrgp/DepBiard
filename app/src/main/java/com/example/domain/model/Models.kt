@@ -123,6 +123,7 @@ data class Chat(
     val tipo: TipoChat = TipoChat.GENERAL,
     val miembros: List<String> = emptyList(),
     val comunidadId: String? = null,
+    val creadorId: String? = null,
     val ultimoMensajeTexto: String? = null,
     val ultimoMensajeMillis: Long = 0L,
     val ultimoMensajeAutorId: String? = null,

@@ -753,7 +753,9 @@ fun ChatDetailScreen(
                     )
                     is MensajesUiState.Exito -> {
                         val agrupados = remember(estado.mensajes) {
-                            estado.mensajes.groupBy { DateFormatter.formatearDiaGrupo(it.fechaMillis) }
+                            estado.mensajes
+                                .sortedWith(compareBy({ it.fechaMillis }, { it.id }))
+                                .groupBy { DateFormatter.formatearDiaGrupo(it.fechaMillis) }
                         }
                         LaunchedEffect(estado.mensajes.size) {
                             if (estado.mensajes.isNotEmpty()) {

@@ -123,11 +123,11 @@ data class Chat(
     val tipo: TipoChat = TipoChat.GENERAL,
     val miembros: List<String> = emptyList(),
     val comunidadId: String? = null,
-    val creadorId: String? = null,
     val ultimoMensajeTexto: String? = null,
     val ultimoMensajeMillis: Long = 0L,
     val ultimoMensajeAutorId: String? = null,
-    val syncStatus: SyncStatus = SyncStatus.SINCRONIZADO
+    val syncStatus: SyncStatus = SyncStatus.SINCRONIZADO,
+    val creadorId: String? = null
 ) {
     fun incluyeUsuario(usuario: Usuario?): Boolean {
         if (usuario == null) return false

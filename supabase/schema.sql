@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS public.chats (
     tipo text NOT NULL CHECK (tipo IN ('GENERAL', 'EQUIPO', 'COMUNIDAD')),
     miembros uuid[] NOT NULL DEFAULT '{}',
     comunidad_id text,
-    creador_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+    creador_id uuid REFERENCES auth.users(id),
     ultimo_mensaje_texto text,
     ultimo_mensaje_millis bigint NOT NULL DEFAULT 0,
     ultimo_mensaje_autor_id uuid
@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS public.chats (
 
 -- Compatibilidad con instalaciones existentes: identifica al creador de chats/canales nuevos.
 ALTER TABLE public.chats
-    ADD COLUMN IF NOT EXISTS creador_id uuid REFERENCES auth.users(id) ON DELETE SET NULL;
+    ADD COLUMN IF NOT EXISTS creador_id uuid REFERENCES auth.users(id);
 
 CREATE TABLE IF NOT EXISTS public.mensajes_chat (
     id text PRIMARY KEY,

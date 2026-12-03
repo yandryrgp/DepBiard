@@ -149,7 +149,7 @@ fun ChatListScreen(
     chatPendienteEliminar?.let { chat ->
         AlertDialog(
             onDismissRequest = { chatPendienteEliminar = null },
-            title = { Text("Eliminar chat") },
+            title = { Text(if (chat.tipo == TipoChat.COMUNIDAD) "Eliminar canal" else "Eliminar chat") },
             text = {
                 Text("¿Eliminar «${chat.nombre}»? Se eliminarán también sus mensajes. Esta acción no se puede deshacer.")
             },

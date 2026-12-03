@@ -736,13 +736,11 @@ class SyncManager @Inject constructor(
         when (accion) {
             SyncOpType.CREATE -> {
                 val payload = SyncJson.decode<ChatCreatePayload>(op.payloadJson)
-                if (op.entityId == Constantes.CHAT_GENERAL_ID || payload.tipo == TipoChat.GENERAL.name) {
-                    val existente = supabase.selectSingleOrNull<SupabaseChatDto>(
-                        table = Constantes.TABLA_CHATS,
-                        query = "select=id&id=eq.${supabase.encodeQuery(op.entityId)}"
-                    )
-                    if (existente != null) return
-                }
+                val existente = supabase.selectSingleOrNull<SupabaseChatDto>(
+                    table = Constantes.TABLA_CHATS,
+                    query = "select=id&id=eq.${supabase.encodeQuery(op.entityId)}"
+                )
+                if (existente != null) return
                 val miembrosMapeados = mapearListaUuids(payload.miembros, op.ownerLocalUid, remoteUid)
                 val creadorRemoto = resolverUuidUsuario(
                     payload.creadorId ?: op.ownerLocalUid,

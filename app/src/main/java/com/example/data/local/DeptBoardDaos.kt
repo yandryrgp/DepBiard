@@ -230,6 +230,9 @@ interface ChatDao {
     @Query("UPDATE chats SET syncStatus = :syncStatus WHERE id = :id")
     suspend fun actualizarSyncStatus(id: String, syncStatus: String)
 
+    @Query("UPDATE chats SET eliminadoLocalmente = 1, syncStatus = :syncStatus, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun marcarEliminadoLocalmente(id: String, syncStatus: String, updatedAt: Long)
+
     @Query("DELETE FROM chats WHERE id = :id")
     suspend fun eliminarPorId(id: String)
 
@@ -404,6 +407,9 @@ interface SyncOperationDao {
     @Query("DELETE FROM sync_operations WHERE entityType = :entityType AND entityId = :entityId")
     suspend fun eliminarPorEntidad(entityType: String, entityId: String)
 
+    @Query("DELETE FROM sync_operations WHERE parentId = :parentId")
+    suspend fun eliminarPorParentId(parentId: String)
+
     @Query("DELETE FROM sync_operations WHERE entityType = :entityType AND entityId = :entityId AND operationType = :operationType")
     suspend fun eliminarPorEntidadYTipo(entityType: String, entityId: String, operationType: String)
 }
@@ -444,6 +450,12 @@ interface PendingUploadDao {
     @Query("DELETE FROM pending_uploads WHERE id = :id")
     suspend fun eliminarPorId(id: String)
 
+    @Query("SELECT * FROM pending_uploads WHERE parentId = :parentId")
+    suspend fun obtenerPorParentId(parentId: String): List<PendingUploadEntity>
+
     @Query("DELETE FROM pending_uploads WHERE entityType = :entityType AND entityId = :entityId")
     suspend fun eliminarPorEntidad(entityType: String, entityId: String)
+
+    @Query("DELETE FROM pending_uploads WHERE parentId = :parentId")
+    suspend fun eliminarPorParentId(parentId: String)
 }

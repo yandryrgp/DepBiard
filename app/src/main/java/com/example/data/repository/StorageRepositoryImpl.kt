@@ -83,7 +83,8 @@ class StorageRepositoryImpl @Inject constructor(
             parentId = null,
             rutaStorage = ruta,
             uri = uri,
-            tamanoMaximoBytes = Constantes.MAX_IMAGE_SIZE_BYTES
+            tamanoMaximoBytes = Constantes.MAX_IMAGE_SIZE_BYTES,
+            comprimirImagen = true
         )
     }
 
@@ -96,7 +97,8 @@ class StorageRepositoryImpl @Inject constructor(
             parentId = null,
             rutaStorage = ruta,
             uri = uri,
-            tamanoMaximoBytes = Constantes.MAX_IMAGE_SIZE_BYTES
+            tamanoMaximoBytes = Constantes.MAX_IMAGE_SIZE_BYTES,
+            comprimirImagen = true
         )
     }
 
@@ -230,9 +232,16 @@ class StorageRepositoryImpl @Inject constructor(
     ): File? {
         val dirBase = File(context.filesDir, "deptboard_media")
         val destino = File(dirBase, rutaRelativa)
-        destino.parentFile?.mkdirs()
 
         return runCatching {
+            val directorio = destino.parentFile
+                ?: throw IllegalStateException("No se pudo determinar el directorio de destino.")
+            if (!directorio.exists() && !directorio.mkdirs()) {
+                throw IllegalStateException("No se pudo crear el directorio local para guardar la imagen.")
+            }
+            if (!directorio.isDirectory || !directorio.canWrite()) {
+                throw IllegalStateException("El directorio local no permite guardar imágenes.")
+            }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uriOrigen)?.use {
                 BitmapFactory.decodeStream(it, null, bounds)
@@ -329,7 +338,14 @@ class StorageRepositoryImpl @Inject constructor(
         return runCatching {
             val dirBase = File(context.filesDir, "deptboard_media")
             val destino = File(dirBase, rutaRelativa)
-            destino.parentFile?.mkdirs()
+            val directorio = destino.parentFile
+                ?: throw IllegalStateException("No se pudo determinar el directorio de destino.")
+            if (!directorio.exists() && !directorio.mkdirs()) {
+                throw IllegalStateException("No se pudo crear el directorio local para guardar el archivo.")
+            }
+            if (!directorio.isDirectory || !directorio.canWrite()) {
+                throw IllegalStateException("El directorio local no permite guardar archivos.")
+            }
 
             context.contentResolver.openInputStream(uriOrigen)?.use { input ->
                 var totalCopiado = 0L

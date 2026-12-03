@@ -1006,16 +1006,16 @@ private fun TarjetaComunidadWhatsApp(
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
             )
 
-            // Canal de avisos principal de la comunidad
-            val avisosNombre = item.canalAvisos?.nombre ?: stringResource(R.string.comunidades_canal_avisos)
-            val avisosId = item.canalAvisos?.id ?: com.canalAvisosId
-            FilaCanalComunidad(
-                titulo = avisosNombre,
-                subtitulo = item.canalAvisos?.ultimoMensajeTexto ?: "Canal de avisos de la comunidad",
-                horaMillis = item.canalAvisos?.ultimoMensajeMillis ?: 0L,
-                esCanalAvisos = true,
-                onClick = { onAbrirChat(avisosId, avisosNombre) }
-            )
+            // El canal solo se muestra mientras exista; evita abrir un ID eliminado.
+            item.canalAvisos?.let { canal ->
+                FilaCanalComunidad(
+                    titulo = canal.nombre,
+                    subtitulo = canal.ultimoMensajeTexto ?: "Canal de avisos de la comunidad",
+                    horaMillis = canal.ultimoMensajeMillis,
+                    esCanalAvisos = true,
+                    onClick = { onAbrirChat(canal.id, canal.nombre) }
+                )
+            }
 
             item.grupos.forEach { grupo ->
                 FilaCanalComunidad(

@@ -118,16 +118,17 @@ class SupabaseClient @Inject constructor(
     suspend fun refreshSession(): Result<SupabaseAuthSession> = refreshMutex.withLock {
         runCatching {
             asegurarConfigurado()
-            verificarCooldownRefresh()
 
             // Leer la sesión DESPUÉS de adquirir el Mutex. Otra operación pudo haberla
-            // renovado mientras esta corrutina esperaba.
+            // renovado mientras esta corrutina esperaba. Una sesión ya renovada y válida
+            // debe reutilizarse incluso si existe un cooldown de un intento anterior.
             val actual = sessionStore.awaitLoaded()
                 ?: throw DeptBoardException.AutenticacionRequerida()
             if (!actual.estaPorExpirar() && actual.accessToken.isNotBlank()) {
                 limpiarCooldownRefresh()
                 return@runCatching actual
             }
+            verificarCooldownRefresh()
             if (actual.refreshToken.isBlank()) {
                 sessionStore.clearSession()
                 throw DeptBoardException.AutenticacionRequerida()
@@ -395,14 +396,19 @@ class SupabaseClient @Inject constructor(
 
             if (resp.code == 401 && session.refreshToken.isNotBlank()) {
                 val refreshed = refreshMutex.withLock {
-                    runCatching {
-                        val current = sessionStore.currentSession
-                        if (current != null && current.accessToken != session.accessToken) {
-                            current
-                        } else {
-                            forzarRefresh(session.refreshToken)
-                        }
-                    }.getOrNull()
+                    // Otra petición pudo renovar mientras esta esperaba el Mutex.
+                    // Reutilizar la sesión nueva evita consumir dos veces el refresh token.
+                    val current = sessionStore.awaitLoaded()
+                    if (
+                        current != null &&
+                        current.accessToken != session.accessToken &&
+                        !current.estaPorExpirar()
+                    ) {
+                        current
+                    } else {
+                        forzarRefresh(current?.refreshToken?.takeIf { it.isNotBlank() }
+                            ?: session.refreshToken)
+                    }
                 }
                 if (refreshed != null) {
                     val retryResp = withContext(Dispatchers.IO) {
@@ -504,7 +510,13 @@ class SupabaseClient @Inject constructor(
     }
 
     private fun GoTrueSessionResponse.toAuthSession(): SupabaseAuthSession {
-        val expSec = expiresAt ?: ((System.currentTimeMillis() / 1000L) + expiresIn)
+        val nowSec = System.currentTimeMillis() / 1000L
+        // GoTrue entrega expires_at como timestamp Unix, pero algunas respuestas o
+        // sesiones antiguas pueden traerlo vencido. En ese caso expires_in es la
+        // referencia relativa más fiable y evita renovar inmediatamente tras login.
+        val expSec = expiresAt
+            ?.takeIf { it > nowSec + 60L }
+            ?: (nowSec + expiresIn.coerceAtLeast(1L))
         return SupabaseAuthSession(
             accessToken = accessToken,
             refreshToken = refreshToken,

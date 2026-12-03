@@ -516,7 +516,7 @@ class SupabaseClient @Inject constructor(
         // referencia relativa más fiable y evita renovar inmediatamente tras login.
         val expSec = expiresAt
             ?.takeIf { it > nowSec + 60L }
-            ?: (nowSec + expiresIn.coerceAtLeast(1L))
+            ?: (nowSec + (expiresIn.takeIf { it > 0L } ?: 3600L))
         return SupabaseAuthSession(
             accessToken = accessToken,
             refreshToken = refreshToken,

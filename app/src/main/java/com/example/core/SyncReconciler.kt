@@ -207,6 +207,7 @@ class SyncReconciler @Inject constructor(
                 ) > 0
                 if (local?.eliminadoLocalmente == true || tienePendiente) continue
                 aInsertar += remoto.copy(
+                    creadorId = remoto.creadorId ?: local?.creadorId,
                     ultimoMensajeTexto = local?.ultimoMensajeTexto ?: remoto.ultimoMensajeTexto,
                     ultimoMensajeMillis = local?.ultimoMensajeMillis ?: remoto.ultimoMensajeMillis,
                     ultimoMensajeAutorId = local?.ultimoMensajeAutorId ?: remoto.ultimoMensajeAutorId

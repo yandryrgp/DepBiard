@@ -310,37 +310,31 @@ class ChatRepositoryImpl @Inject constructor(
             val archivosLocales = mutableListOf<String>()
 
             localDb.withTransaction {
-                val operaciones = syncOperationDao.obtenerPorEntidad(SyncEntityType.CHAT.name, chatId)
-                val crearAunPendiente = operaciones.any { it.operationType == SyncOpType.CREATE.name }
                 val uploads = pendingUploadDao.obtenerPorParentId(chatId)
                 archivosLocales += uploads.map { it.localFilePath }
                 pendingUploadDao.eliminarPorParentId(chatId)
                 syncOperationDao.eliminarPorParentId(chatId)
                 mensajeChatDao.eliminarMensajesPorChat(chatId)
 
-                if (crearAunPendiente) {
-                    syncOperationDao.eliminarPorEntidad(SyncEntityType.CHAT.name, chatId)
-                    chatDao.eliminarPorId(chatId)
-                } else {
-                    chatDao.marcarEliminadoLocalmente(chatId, estadoInicial.name, ahora)
-                    syncOperationDao.eliminarPorEntidad(SyncEntityType.CHAT.name, chatId)
-                    syncOperationDao.upsert(
-                        SyncOperationEntity(
-                            id = UUID.randomUUID().toString().replace("-", "").take(20),
-                            entityType = SyncEntityType.CHAT.name,
-                            entityId = chatId,
-                            parentId = null,
-                            operationType = SyncOpType.DELETE.name,
-                            payloadJson = SyncJson.encode(DeleteEntityPayload(chatId, null)),
-                            ownerLocalUid = uid,
-                            status = estadoInicial.name,
-                            retryCount = 0,
-                            lastError = null,
-                            createdAtMillis = ahora,
-                            updatedAtMillis = ahora
-                        )
+                // Conserva CREATE si todavía está en cola: primero se crea remotamente y
+                // después se ejecuta DELETE. Así no se pierde una creación en vuelo.
+                chatDao.marcarEliminadoLocalmente(chatId, estadoInicial.name, ahora)
+                syncOperationDao.upsert(
+                    SyncOperationEntity(
+                        id = UUID.randomUUID().toString().replace("-", "").take(20),
+                        entityType = SyncEntityType.CHAT.name,
+                        entityId = chatId,
+                        parentId = null,
+                        operationType = SyncOpType.DELETE.name,
+                        payloadJson = SyncJson.encode(DeleteEntityPayload(chatId, null)),
+                        ownerLocalUid = uid,
+                        status = estadoInicial.name,
+                        retryCount = 0,
+                        lastError = null,
+                        createdAtMillis = ahora,
+                        updatedAtMillis = ahora
                     )
-                }
+                )
             }
 
             archivosLocales.forEach { path -> runCatching { File(path).delete() } }

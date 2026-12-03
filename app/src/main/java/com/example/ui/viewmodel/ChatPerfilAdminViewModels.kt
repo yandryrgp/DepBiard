@@ -240,6 +240,14 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun eliminarChat(chatId: String) {
+        viewModelScope.launch {
+            chatRepository.eliminarChat(chatId).onFailure { error ->
+                _errorMensaje.value = SupabaseErrorMapper.mapearError(error)
+            }
+        }
+    }
+
     fun eliminarMensaje(chatId: String, mensajeId: String) {
         viewModelScope.launch {
             chatRepository.eliminarMensaje(chatId, mensajeId).onFailure { error ->

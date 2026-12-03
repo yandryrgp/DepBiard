@@ -116,6 +116,14 @@ CREATE TABLE IF NOT EXISTS public.comunidades (
     fecha_millis bigint NOT NULL DEFAULT ((extract(epoch FROM now()) * 1000)::bigint)
 );
 
+-- Recupera el propietario de los canales de avisos ya existentes.
+UPDATE public.chats AS c
+SET creador_id = co.creador_id
+FROM public.comunidades AS co
+WHERE c.comunidad_id = co.id
+  AND c.tipo = 'COMUNIDAD'
+  AND c.creador_id IS NULL;
+
 -- 2. Funciones auxiliares de seguridad -------------------------------
 
 CREATE OR REPLACE FUNCTION public.es_usuario_activo()

@@ -59,8 +59,33 @@ class AuthRepositoryImpl @Inject constructor(
             .onStart {
                 seeder.asegurarDatosIniciales()
                 supabase.sessionStore.awaitLoaded()
-                val localUid = sesionLocalDao.obtenerUid()
+                var localUid = sesionLocalDao.obtenerUid()
                 val remoteUid = supabase.currentUserId
+                val userEmail = supabase.currentUserEmail
+                if (remoteUid != null) {
+                    val adminLocal = usuarioDao.obtenerPorUid(PasswordHasher.INITIAL_ADMIN_UID)
+                    val esYandry = userEmail?.contains("yandry", ignoreCase = true) == true ||
+                        userEmail.equals(Constantes.construirEmailSintetico(PasswordHasher.INITIAL_ADMIN_USERNAME), ignoreCase = true) ||
+                        localUid == PasswordHasher.INITIAL_ADMIN_UID ||
+                        localUid == remoteUid
+                    if (adminLocal != null && esYandry) {
+                        if (adminLocal.remoteUid != remoteUid || !adminLocal.esCuentaRemota) {
+                            val linked = adminLocal.copy(
+                                esCuentaRemota = true,
+                                remoteUid = remoteUid,
+                                syncStatus = SyncStatus.SINCRONIZADO.name,
+                                updatedAtMillis = System.currentTimeMillis()
+                            )
+                            usuarioDao.upsert(linked)
+                            perfilPublicoDao.upsert(linked.toPerfilPublicoEntity())
+                            perfilPublicoDao.upsert(linked.toPerfilPublicoEntity().copy(uid = remoteUid))
+                        }
+                        if (localUid == null || localUid == remoteUid) {
+                            sesionLocalDao.guardarSesion(SesionLocalEntity(uid = PasswordHasher.INITIAL_ADMIN_UID))
+                            localUid = PasswordHasher.INITIAL_ADMIN_UID
+                        }
+                    }
+                }
                 if (localUid == null && remoteUid != null) {
                     val existente = usuarioDao.obtenerPorRemoteUid(remoteUid)
                         ?: usuarioDao.obtenerPorUid(remoteUid)

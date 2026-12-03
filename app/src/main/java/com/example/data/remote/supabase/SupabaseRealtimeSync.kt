@@ -82,7 +82,7 @@ class SupabaseRealtimeSync @Inject constructor(
         }
     }
 
-    fun observarRefrescosTabla(vararg tablas: String, intervaloFallbackMs: Long = 12_000L): Flow<Unit> {
+    fun observarRefrescosTabla(vararg tablas: String, intervaloFallbackMs: Long = 30_000L): Flow<Unit> {
         val setTablas = tablas.toSet()
         return kotlinx.coroutines.flow.flow {
             emit(Unit)
@@ -98,7 +98,7 @@ class SupabaseRealtimeSync @Inject constructor(
                 }
                 while (isActive) {
                     delay(intervaloFallbackMs)
-                    if (System.currentTimeMillis() - ultimaEmision >= intervaloFallbackMs) {
+                    if (!_realtimeConectado.value && (System.currentTimeMillis() - ultimaEmision >= intervaloFallbackMs)) {
                         ultimaEmision = System.currentTimeMillis()
                         emit(Unit)
                     }

@@ -215,7 +215,7 @@ class MuroRepositoryImpl @Inject constructor(
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
 
-            val usuarioActual = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuarioActual = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
             if (usuarioActual == null || !usuarioActual.activo || !usuarioActual.rol.puedePublicarEnMuro) {
                 return Result.failure(
                     DeptBoardException.SinPermiso("Solo administradores o editores activos pueden publicar en el muro.")
@@ -290,7 +290,7 @@ class MuroRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
-            val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
             val pub = publicacionDao.obtenerPorId(publicacionId)
             val puedeEliminar = usuario != null && usuario.activo &&
                 (usuario.rol == RolUsuario.ADMIN || (pub != null && usuario.coincideConAutor(pub.autorId)))
@@ -362,7 +362,7 @@ class MuroRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
-            val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
             if (usuario == null || !usuario.activo || usuario.rol != RolUsuario.ADMIN) {
                 return Result.failure(DeptBoardException.SinPermiso())
             }
@@ -421,7 +421,7 @@ class MuroRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
-            val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
             if (usuario == null || !usuario.activo) {
                 return Result.failure(DeptBoardException.SinPermiso())
             }
@@ -483,7 +483,7 @@ class MuroRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
-            val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
             val comentario = comentarioDao.obtenerPorId(comentarioId)
             val puedeEliminar = usuario != null && usuario.activo &&
                 (usuario.rol == RolUsuario.ADMIN || (comentario != null && usuario.coincideConAutor(comentario.autorId)))

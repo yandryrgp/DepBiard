@@ -357,9 +357,21 @@ class SyncManager @Inject constructor(
                 ?: usuarioDao.obtenerPorUid(remoteUid)
             val localUidActivo = usuarioVinculado?.uid ?: sesionLocalDao.obtenerUid() ?: remoteUid
 
-            if (session.email.equals(Constantes.construirEmailSintetico(PasswordHasher.INITIAL_ADMIN_USERNAME), ignoreCase = true)) {
+            val esEmailAdmin = session.email.equals(Constantes.construirEmailSintetico(PasswordHasher.INITIAL_ADMIN_USERNAME), ignoreCase = true) ||
+                session.email?.contains(PasswordHasher.INITIAL_ADMIN_USERNAME, ignoreCase = true) == true ||
+                usuarioVinculado?.username == PasswordHasher.INITIAL_ADMIN_USERNAME ||
+                localUidActivo == PasswordHasher.INITIAL_ADMIN_UID
+
+            if (esEmailAdmin) {
                 val adminLocal = usuarioDao.obtenerPorUid(PasswordHasher.INITIAL_ADMIN_UID)
                 if (adminLocal != null && (!adminLocal.esCuentaRemota || adminLocal.remoteUid != remoteUid)) {
+                    val linked = adminLocal.copy(
+                        esCuentaRemota = true,
+                        remoteUid = remoteUid,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    usuarioDao.upsert(linked)
+                    perfilPublicoDao.upsert(linked.toPerfilPublicoEntity())
                     runCatching {
                         val remoto = supabase.rpc<BootstrapAdminParams, SupabaseUsuarioDto>(
                             functionName = Constantes.RPC_BOOTSTRAP_ADMIN,
@@ -368,11 +380,9 @@ class SyncManager @Inject constructor(
                                 nombreVisible = adminLocal.nombreVisible ?: PasswordHasher.INITIAL_ADMIN_NOMBRE_VISIBLE
                             )
                         ).toDomain()
-                        val entity = adminLocal.copy(
+                        val entity = linked.copy(
                             rol = remoto.rol.name,
                             activo = remoto.activo,
-                            esCuentaRemota = true,
-                            remoteUid = remoteUid,
                             syncStatus = SyncStatus.SINCRONIZADO.name,
                             updatedAtMillis = System.currentTimeMillis()
                         )

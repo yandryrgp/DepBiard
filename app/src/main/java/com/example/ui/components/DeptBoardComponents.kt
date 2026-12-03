@@ -30,6 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Done
@@ -50,11 +52,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,9 +72,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import com.example.data.remote.supabase.SupabaseSqlScript
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -260,10 +269,12 @@ fun BannerEstadoSincronizacion(
                 val mensaje = when {
                     summary.sincronizando -> stringResource(R.string.sync_en_progreso)
                     !summary.cuentaVinculada -> stringResource(R.string.sync_esperando_vinculacion_banner)
-                    summary.erroresCount > 0 -> {
+                    summary.erroresCount > 0 || (summary.ultimoError?.contains("permission denied") == true) -> {
                         val detalle = summary.ultimoError?.takeIf { it.isNotBlank() }
-                        if (detalle != null) {
-                            "${stringResource(R.string.sync_error_banner)} (${summary.erroresCount}): $detalle"
+                        if (detalle != null && (detalle.contains("permission denied") || detalle.contains("schema.sql") || detalle.contains("RLS"))) {
+                            "Esquema Supabase no inicializado en la nube. Copia y ejecuta el script SQL."
+                        } else if (detalle != null) {
+                            "${stringResource(R.string.sync_error_banner)}: $detalle"
                         } else {
                             "${stringResource(R.string.sync_error_banner)} (${summary.erroresCount})"
                         }
@@ -288,9 +299,21 @@ fun BannerEstadoSincronizacion(
                             Text(stringResource(R.string.sync_accion_vincular))
                         }
                     }
-                    summary.erroresCount > 0 -> {
-                        TextButton(onClick = onReintentar) {
-                            Text(stringResource(R.string.accion_reintentar))
+                    summary.erroresCount > 0 || (summary.ultimoError?.contains("permission denied") == true) -> {
+                        val esErrorEsquema = summary.ultimoError?.let {
+                            it.contains("permission denied") || it.contains("RLS") || it.contains("schema.sql")
+                        } == true
+                        if (esErrorEsquema) {
+                            TextButton(
+                                onClick = onAbrirDiagnostico,
+                                modifier = Modifier.testTag("banner_ver_sql_button")
+                            ) {
+                                Text("Ver SQL", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            TextButton(onClick = onReintentar) {
+                                Text(stringResource(R.string.accion_reintentar))
+                            }
                         }
                     }
                     !summary.sincronizando && summary.estaConectado && totalPendientes > 0 -> {
@@ -448,6 +471,47 @@ fun DialogoDiagnosticoSync(
                     HorizontalDivider()
                     configStatus.notas.forEach { nota ->
                         Text("• $nota", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                HorizontalDivider()
+                var sqlCopiado by remember { mutableStateOf(false) }
+                val clipboardManager = LocalClipboardManager.current
+
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Base de Datos Supabase (Esquema y Permisos)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = "Si ves errores de permiso (permission denied) o tablas faltantes, copia el script SQL y ejecútalo en Supabase > SQL Editor > New query > Run.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(SupabaseSqlScript.SCRIPT_SQL))
+                                sqlCopiado = true
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("copiar_sql_button")
+                        ) {
+                            Icon(
+                                imageVector = if (sqlCopiado) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (sqlCopiado) "¡Script SQL copiado!" else "Copiar script SQL para Supabase")
+                        }
                     }
                 }
                 if (logs.isNotEmpty()) {

@@ -38,6 +38,12 @@ interface UsuarioDao {
     @Query("SELECT * FROM usuarios WHERE firebaseUid = :remoteUid LIMIT 1")
     suspend fun obtenerPorRemoteUid(remoteUid: String): UsuarioEntity?
 
+    @Query("SELECT * FROM usuarios WHERE uid = :idOrRemoteUid OR firebaseUid = :idOrRemoteUid LIMIT 1")
+    suspend fun obtenerPorUidORemoteUid(idOrRemoteUid: String): UsuarioEntity?
+
+    @Query("SELECT * FROM usuarios WHERE uid = :idOrRemoteUid OR firebaseUid = :idOrRemoteUid LIMIT 1")
+    fun observarPorUidORemoteUid(idOrRemoteUid: String): Flow<UsuarioEntity?>
+
     @Query("SELECT * FROM usuarios WHERE username = :username LIMIT 1")
     suspend fun obtenerPorUsername(username: String): UsuarioEntity?
 

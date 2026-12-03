@@ -120,6 +120,10 @@ class HistoriasRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+            if (usuario == null || !usuario.activo) {
+                return Result.failure(DeptBoardException.SinPermiso("Debes tener una cuenta activa para publicar historias."))
+            }
             val textoLimpio = texto.trim().take(Constantes.MAX_TEXTO_HISTORIA)
             if (textoLimpio.isBlank()) {
                 return Result.failure(IllegalArgumentException("Escribe un mensaje para publicar tu estado."))
@@ -194,6 +198,10 @@ class HistoriasRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+            if (usuario == null || !usuario.activo) {
+                return Result.failure(DeptBoardException.SinPermiso("Debes tener una cuenta activa para publicar historias."))
+            }
             val pieLimpio = pieFoto.trim().take(Constantes.MAX_TEXTO_HISTORIA)
             val ahora = System.currentTimeMillis()
             val expira = ahora + Constantes.DURACION_HISTORIA_MILLIS
@@ -260,7 +268,7 @@ class HistoriasRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.success(Unit)
-            val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
             val historia = historiaDao.obtenerPorId(historiaId) ?: return Result.success(Unit)
 
             if (historia.toDomain().fueVistaPor(usuario)) {
@@ -309,7 +317,7 @@ class HistoriasRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
-            val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
             val historia = historiaDao.obtenerPorId(historiaId)
             val puedeEliminar = usuario != null && usuario.activo &&
                 (usuario.rol == RolUsuario.ADMIN || (historia != null && usuario.coincideConAutor(historia.autorId)))
@@ -419,7 +427,7 @@ class ComunidadesRepositoryImpl @Inject constructor(
 
         comunidadDao.observarTodas()
             .map { entidades ->
-                val usuarioActual = usuarioDao.obtenerPorUid(uid)?.toDomain()
+                val usuarioActual = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
                 val esAdmin = usuarioActual?.rol == RolUsuario.ADMIN
                 entidades.map { it.toDomain() }
                     .filter { comunidad ->
@@ -506,6 +514,10 @@ class ComunidadesRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val usuarioActual = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+            if (usuarioActual == null || !usuarioActual.activo) {
+                return Result.failure(DeptBoardException.SinPermiso())
+            }
             val nombreLimpio = nombre.trim().take(Constantes.MAX_NOMBRE_COMUNIDAD)
             val descLimpia = descripcion.trim().take(Constantes.MAX_DESC_COMUNIDAD)
             if (nombreLimpio.length < 2) {
@@ -616,6 +628,10 @@ class ComunidadesRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val usuarioActual = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+            if (usuarioActual == null || !usuarioActual.activo) {
+                return Result.failure(DeptBoardException.SinPermiso())
+            }
             val comunidad = comunidadDao.obtenerPorId(comunidadId)
                 ?: return Result.failure(IllegalArgumentException("Comunidad no encontrada."))
             val nombreLimpio = nombreGrupo.trim().take(80)

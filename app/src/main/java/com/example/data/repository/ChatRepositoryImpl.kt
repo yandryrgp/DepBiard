@@ -107,7 +107,7 @@ class ChatRepositoryImpl @Inject constructor(
 
         chatDao.observarTodos()
             .map { entidades ->
-                val usuarioActual = usuarioDao.obtenerPorUid(uid)?.toDomain()
+                val usuarioActual = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
                 val esAdmin = usuarioActual?.rol == RolUsuario.ADMIN
                 entidades.map { it.toDomain() }
                     .filter { chat ->
@@ -225,6 +225,10 @@ class ChatRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val usuarioActual = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+            if (usuarioActual == null || !usuarioActual.activo) {
+                return Result.failure(DeptBoardException.SinPermiso())
+            }
             val miembrosFinales = (miembrosUids + uid).distinct().take(100)
             val nuevoId = UUID.randomUUID().toString().replace("-", "").take(20)
             val nombreLimpio = nombre.trim()
@@ -282,6 +286,10 @@ class ChatRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val usuarioActual = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+            if (usuarioActual == null || !usuarioActual.activo) {
+                return Result.failure(DeptBoardException.SinPermiso())
+            }
             val nuevoId = UUID.randomUUID().toString().replace("-", "").take(20)
             val ahora = System.currentTimeMillis()
             val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
@@ -354,6 +362,10 @@ class ChatRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val usuarioActual = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+            if (usuarioActual == null || !usuarioActual.activo) {
+                return Result.failure(DeptBoardException.SinPermiso())
+            }
             val pieLimpio = pieFoto.trim()
             val ahora = System.currentTimeMillis()
             val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
@@ -422,7 +434,7 @@ class ChatRepositoryImpl @Inject constructor(
             val uid = sesionLocalDao.obtenerUid()
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
-            val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
             val mensaje = mensajeChatDao.obtenerPorId(mensajeId)
             val puedeEliminar = usuario != null && usuario.activo &&
                 (usuario.rol == RolUsuario.ADMIN || (mensaje != null && usuario.coincideConAutor(mensaje.autorId)))

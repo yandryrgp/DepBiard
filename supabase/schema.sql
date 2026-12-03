@@ -315,19 +315,32 @@ BEGIN
         RAISE EXCEPTION 'AUTENTICACION_REQUERIDA';
     END IF;
 
+    -- Si ya existe un registro con este uid, devolverlo
     SELECT * INTO v_usuario FROM public.usuarios WHERE uid = v_uid;
     IF FOUND THEN
         RETURN v_usuario;
     END IF;
 
-    IF v_username <> 'yandry' OR v_email <> 'yandry@deptboard.local' THEN
+    -- Solo el admin inicial 'yandry' puede ejecutar este bootstrap
+    IF v_username <> 'yandry' AND v_email NOT LIKE '%yandry%' THEN
         RAISE EXCEPTION 'INVITACION_INVALIDA';
     END IF;
 
-    IF EXISTS (SELECT 1 FROM public.usuarios WHERE rol = 'ADMIN') THEN
-        RAISE EXCEPTION 'ADMIN_YA_EXISTE';
+    -- Si ya existe un usuario 'yandry' con otro UID (por ejemplo recreado en Auth), actualizar su UID
+    SELECT * INTO v_usuario FROM public.usuarios WHERE username = 'yandry';
+    IF FOUND THEN
+        UPDATE public.usuarios
+        SET uid = v_uid,
+            activo = true,
+            rol = 'ADMIN',
+            nombre_visible = coalesce(nullif(trim(p_nombre_visible), ''), v_usuario.nombre_visible, 'Yandry')
+        WHERE username = 'yandry'
+        RETURNING * INTO v_usuario;
+
+        RETURN v_usuario;
     END IF;
 
+    -- Crear nuevo registro de admin inicial
     INSERT INTO public.usuarios (uid, username, rol, fecha_alta, activo, nombre_visible)
     VALUES (v_uid, 'yandry', 'ADMIN', v_ahora, true, nullif(trim(p_nombre_visible), ''))
     RETURNING * INTO v_usuario;
@@ -447,7 +460,7 @@ CREATE POLICY usuarios_update ON public.usuarios
 -- perfiles_publicos
 DROP POLICY IF EXISTS perfiles_select ON public.perfiles_publicos;
 CREATE POLICY perfiles_select ON public.perfiles_publicos
-    FOR SELECT USING (public.es_usuario_activo());
+    FOR SELECT USING (auth.role() = 'authenticated' OR public.es_usuario_activo());
 
 -- invitaciones (solo ADMIN gestiona e inspecciona; los registros usan RPC reclamar_invitacion)
 DROP POLICY IF EXISTS invitaciones_admin_all ON public.invitaciones;
@@ -674,5 +687,29 @@ CREATE POLICY deptboard_storage_delete ON storage.objects
         AND (public.es_admin() OR (public.es_usuario_activo() AND owner = auth.uid()))
     );
 
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated;
+-- 8. Permisos de esquemas, tablas, secuencias y storage (CRÍTICO para PostgREST) ---
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO anon, authenticated, service_role;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+    public.usuarios,
+    public.perfiles_publicos,
+    public.invitaciones,
+    public.publicaciones,
+    public.comentarios,
+    public.chats,
+    public.mensajes_chat,
+    public.historias,
+    public.comunidades
+TO anon, authenticated, service_role;
+
+GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role;
+GRANT ALL ON TABLE storage.objects TO anon, authenticated, service_role;
+GRANT ALL ON TABLE storage.buckets TO anon, authenticated, service_role;

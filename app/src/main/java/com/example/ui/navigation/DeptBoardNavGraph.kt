@@ -14,11 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
@@ -298,6 +302,24 @@ private fun HomeScaffold(
                         )
                     },
                     actions = {
+                        IconButton(
+                            onClick = { mostrarDiagnosticoSync = true },
+                            modifier = Modifier.testTag("topbar_sync_button")
+                        ) {
+                            val tieneErrorEsquema = syncSummary.ultimoError?.let {
+                                it.contains("permission denied") || it.contains("RLS") || it.contains("schema.sql")
+                            } == true
+                            Icon(
+                                imageVector = when {
+                                    tieneErrorEsquema -> Icons.Filled.CloudOff
+                                    syncSummary.sincronizando -> Icons.Filled.Sync
+                                    syncSummary.cuentaVinculada -> Icons.Filled.Cloud
+                                    else -> Icons.Filled.CloudQueue
+                                },
+                                tint = if (tieneErrorEsquema) MaterialTheme.colorScheme.error else extra.headerContent,
+                                contentDescription = "Diagnóstico de sincronización"
+                            )
+                        }
                         if (usuarioActual?.rol?.esAdmin == true) {
                             IconButton(
                                 onClick = onIrAAdmin,

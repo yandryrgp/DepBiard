@@ -43,9 +43,12 @@ enum class OperationType(val value: String) {
     AUTH("auth")
 }
 
+private val errorLogTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
 /**
  * Registra errores remotos de Supabase en formato JSON estructurado para diagnóstico
- * sin exponer credenciales ni tokens.
+ * sin exponer credenciales ni tokens. Aplica deduplicación para no saturar el logcat
+ * con errores idénticos en sondeos periódicos.
  */
 fun logSupabaseError(
     exception: Throwable,
@@ -55,13 +58,23 @@ fun logSupabaseError(
 ): String {
     val causes = generateSequence(exception) { it.cause }
     val rootError = causes.firstOrNull { it !is CancellationException } ?: exception
+    val errMsg = rootError.message ?: rootError.toString()
     val jsonString = JSONObject().apply {
-        put("error", rootError.message ?: rootError.toString())
+        put("error", errMsg)
         put("operationType", operationType.value)
         put("path", path ?: "")
         put("userId", userId ?: "")
     }.toString()
-    Log.e("SupabaseError", "Supabase Error: $jsonString")
+
+    val key = "${operationType.value}:${path.orEmpty()}:${errMsg.take(60)}"
+    val now = System.currentTimeMillis()
+    val last = errorLogTimestamps[key] ?: 0L
+    if (now - last >= 60_000L) {
+        errorLogTimestamps[key] = now
+        Log.e("SupabaseError", "Supabase Error: $jsonString")
+    } else {
+        Log.d("SupabaseError", "Supabase Error (repetido): $jsonString")
+    }
     return jsonString
 }
 

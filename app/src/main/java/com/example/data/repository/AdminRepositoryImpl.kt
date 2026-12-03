@@ -333,7 +333,7 @@ class AdminRepositoryImpl @Inject constructor(
 
     private suspend fun obtenerAdminUid(): String? {
         val uid = sesionLocalDao.obtenerUid() ?: supabase.currentUserId ?: return null
-        val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain() ?: return null
+        val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain() ?: return null
         return if (usuario.activo && usuario.rol == RolUsuario.ADMIN) uid else null
     }
 

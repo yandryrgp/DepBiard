@@ -66,7 +66,7 @@ class UsuarioRepositoryImpl @Inject constructor(
                 networkMonitor.isConnected
             ) { remoteUid, conectado -> remoteUid to conectado }
                 .flatMapLatest { (remoteUid, conectado) ->
-                    val localUser = usuarioDao.obtenerPorUid(uid)
+                    val localUser = usuarioDao.obtenerPorUidORemoteUid(uid)
                     val targetRemoteUid = localUser?.remoteUid
                         ?: if (remoteUid != null && (uid == remoteUid || localUser?.esCuentaRemota == true)) remoteUid else null
 
@@ -101,7 +101,7 @@ class UsuarioRepositoryImpl @Inject constructor(
                 }
         }
 
-        usuarioDao.observarPorUid(uid)
+        usuarioDao.observarPorUidORemoteUid(uid)
             .collect { entity -> send(entity?.toDomain()) }
 
         syncJob.cancel()
@@ -167,6 +167,8 @@ class UsuarioRepositoryImpl @Inject constructor(
                 ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
 
+            val usuarioLocal = usuarioDao.obtenerPorUidORemoteUid(uid)
+            val targetUid = usuarioLocal?.uid ?: uid
             val nombreLimpio = nombreVisible?.trim().orEmpty()
             val fotoLimpia = fotoUrl?.trim()?.takeIf { it.isNotEmpty() }
             val ahora = System.currentTimeMillis()
@@ -179,23 +181,23 @@ class UsuarioRepositoryImpl @Inject constructor(
             val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
 
             localDb.withTransaction {
-                usuarioDao.actualizarPerfil(uid, nombreLimpio, fotoLimpia, estadoInicial.name, ahora)
-                perfilPublicoDao.actualizarPerfil(uid, nombreLimpio, fotoLimpia, estadoInicial.name, ahora)
+                usuarioDao.actualizarPerfil(targetUid, nombreLimpio, fotoLimpia, estadoInicial.name, ahora)
+                perfilPublicoDao.actualizarPerfil(targetUid, nombreLimpio, fotoLimpia, estadoInicial.name, ahora)
 
                 syncOperationDao.eliminarPorEntidadYTipo(
                     SyncEntityType.USUARIO.name,
-                    uid,
+                    targetUid,
                     SyncOpType.UPDATE.name
                 )
                 syncOperationDao.upsert(
                     SyncOperationEntity(
                         id = UUID.randomUUID().toString().replace("-", "").take(20),
                         entityType = SyncEntityType.USUARIO.name,
-                        entityId = uid,
+                        entityId = targetUid,
                         parentId = null,
                         operationType = SyncOpType.UPDATE.name,
                         payloadJson = payloadJson,
-                        ownerLocalUid = uid,
+                        ownerLocalUid = targetUid,
                         status = estadoInicial.name,
                         retryCount = 0,
                         lastError = null,
@@ -217,7 +219,7 @@ class UsuarioRepositoryImpl @Inject constructor(
 
     override suspend fun sincronizarPushToken(uid: String?) {
         val targetLocalUid = uid ?: sesionLocalDao.obtenerUid() ?: supabase.currentUserId ?: return
-        val existente = runCatching { usuarioDao.obtenerPorUid(targetLocalUid) }.getOrNull()
+        val existente = runCatching { usuarioDao.obtenerPorUidORemoteUid(targetLocalUid) }.getOrNull()
         val token = existente?.pushToken?.takeIf { it.isNotBlank() } ?: return
         val targetRemoteUid = existente.remoteUid ?: targetLocalUid
         if (supabase.currentUserId == targetRemoteUid &&
@@ -240,8 +242,9 @@ class UsuarioRepositoryImpl @Inject constructor(
     override suspend fun guardarPushToken(token: String) {
         val localUid = sesionLocalDao.obtenerUid() ?: supabase.currentUserId ?: return
         if (token.isBlank()) return
-        runCatching { usuarioDao.actualizarPushToken(localUid, token) }
-        val usuario = runCatching { usuarioDao.obtenerPorUid(localUid) }.getOrNull()
+        val usuario = runCatching { usuarioDao.obtenerPorUidORemoteUid(localUid) }.getOrNull()
+        val targetLocalUid = usuario?.uid ?: localUid
+        runCatching { usuarioDao.actualizarPushToken(targetLocalUid, token) }
         val targetRemoteUid = usuario?.remoteUid ?: localUid
         if (supabase.currentUserId == targetRemoteUid &&
             networkMonitor.estaConectadoAhora() &&

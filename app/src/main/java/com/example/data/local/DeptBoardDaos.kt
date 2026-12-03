@@ -232,6 +232,9 @@ interface ChatDao {
 
     @Query("DELETE FROM chats WHERE id = :id")
     suspend fun eliminarPorId(id: String)
+
+    @Query("DELETE FROM mensajes_chat WHERE chatId = :chatId")
+    suspend fun eliminarMensajesPorChat(chatId: String)
 }
 
 @Dao

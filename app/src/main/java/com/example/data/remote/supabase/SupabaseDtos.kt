@@ -155,6 +155,7 @@ data class SupabaseChatDto(
     val tipo: String = TipoChat.GENERAL.name,
     val miembros: List<String> = emptyList(),
     @SerialName("comunidad_id") val comunidadId: String? = null,
+    @SerialName("creador_id") val creadorId: String? = null,
     @SerialName("ultimo_mensaje_texto") val ultimoMensajeTexto: String? = null,
     @SerialName("ultimo_mensaje_millis") val ultimoMensajeMillis: Long = 0L,
     @SerialName("ultimo_mensaje_autor_id") val ultimoMensajeAutorId: String? = null
@@ -165,6 +166,7 @@ data class SupabaseChatDto(
         tipo = TipoChat.fromString(tipo),
         miembros = miembros,
         comunidadId = comunidadId?.takeIf { it.isNotBlank() },
+        creadorId = creadorId?.takeIf { it.isNotBlank() },
         ultimoMensajeTexto = ultimoMensajeTexto?.takeIf { it.isNotBlank() },
         ultimoMensajeMillis = ultimoMensajeMillis,
         ultimoMensajeAutorId = ultimoMensajeAutorId?.takeIf { it.isNotBlank() }

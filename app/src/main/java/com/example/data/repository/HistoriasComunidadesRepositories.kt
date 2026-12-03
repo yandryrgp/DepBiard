@@ -539,6 +539,7 @@ class ComunidadesRepositoryImpl @Inject constructor(
                         tipo = TipoChat.COMUNIDAD.name,
                         miembros = miembrosFinales,
                         comunidadId = comunidadId,
+                        creadorId = uid,
                         syncStatus = estadoInicial.name,
                         eliminadoLocalmente = false,
                         updatedAtMillis = ahora
@@ -596,7 +597,8 @@ class ComunidadesRepositoryImpl @Inject constructor(
                                 nombre = nombreAvisos,
                                 tipo = TipoChat.COMUNIDAD.name,
                                 miembros = miembrosFinales,
-                                comunidadId = comunidadId
+                                comunidadId = comunidadId,
+                                creadorId = uid
                             )
                         ),
                         ownerLocalUid = uid,
@@ -652,6 +654,7 @@ class ComunidadesRepositoryImpl @Inject constructor(
                         tipo = TipoChat.EQUIPO.name,
                         miembros = miembrosFinales,
                         comunidadId = comunidadId,
+                        creadorId = uid,
                         syncStatus = estadoInicial.name,
                         eliminadoLocalmente = false,
                         updatedAtMillis = ahora
@@ -680,7 +683,8 @@ class ComunidadesRepositoryImpl @Inject constructor(
                                 nombre = nombreLimpio,
                                 tipo = TipoChat.EQUIPO.name,
                                 miembros = miembrosFinales,
-                                comunidadId = comunidadId
+                                comunidadId = comunidadId,
+                                creadorId = uid
                             )
                         ),
                         ownerLocalUid = uid,

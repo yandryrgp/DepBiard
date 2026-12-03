@@ -86,7 +86,8 @@ object DatabaseModule {
         )
             .addMigrations(
                 DeptBoardDatabase.MIGRATION_1_2,
-                DeptBoardDatabase.MIGRATION_2_3
+                DeptBoardDatabase.MIGRATION_2_3,
+                DeptBoardDatabase.MIGRATION_3_4
             )
             .build()
     }

@@ -310,6 +310,8 @@ class ChatRepositoryImpl @Inject constructor(
             val archivosLocales = mutableListOf<String>()
 
             localDb.withTransaction {
+                val operacionesChat = syncOperationDao.obtenerPorEntidad(SyncEntityType.CHAT.name, chatId)
+                val fechaDelete = maxOf(ahora, (operacionesChat.maxOfOrNull { it.createdAtMillis } ?: 0L) + 1L)
                 val uploads = pendingUploadDao.obtenerPorParentId(chatId)
                 archivosLocales += uploads.map { it.localFilePath }
                 pendingUploadDao.eliminarPorParentId(chatId)
@@ -331,8 +333,8 @@ class ChatRepositoryImpl @Inject constructor(
                         status = estadoInicial.name,
                         retryCount = 0,
                         lastError = null,
-                        createdAtMillis = ahora,
-                        updatedAtMillis = ahora
+                        createdAtMillis = fechaDelete,
+                        updatedAtMillis = fechaDelete
                     )
                 )
             }

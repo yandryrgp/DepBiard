@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onStart
@@ -27,6 +28,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -82,28 +84,43 @@ class SupabaseRealtimeSync @Inject constructor(
         }
     }
 
-    fun observarRefrescosTabla(vararg tablas: String, intervaloFallbackMs: Long = 30_000L): Flow<Unit> {
+    fun observarRefrescosTabla(
+        vararg tablas: String,
+        intervaloFallbackMs: Long = 30_000L
+    ): Flow<Unit> {
         val setTablas = tablas.toSet()
-        return kotlinx.coroutines.flow.flow {
-            emit(Unit)
-            var ultimaEmision = System.currentTimeMillis()
-            kotlinx.coroutines.coroutineScope {
-                val collector = launch {
-                    _eventosTabla
-                        .filter { tabla -> tabla == "*" || tabla in setTablas }
-                        .collect {
-                            ultimaEmision = System.currentTimeMillis()
-                            emit(Unit)
-                        }
-                }
-                while (isActive) {
-                    delay(intervaloFallbackMs)
-                    if (!_realtimeConectado.value && (System.currentTimeMillis() - ultimaEmision >= intervaloFallbackMs)) {
-                        ultimaEmision = System.currentTimeMillis()
-                        emit(Unit)
+
+        return channelFlow {
+            // Emisión inicial para cargar los datos al comenzar la observación.
+            send(Unit)
+
+            // Compartido entre el colector de eventos y el sondeo de respaldo.
+            // AtomicLong evita condiciones de carrera entre ambas corrutinas.
+            val ultimaEmision = AtomicLong(System.currentTimeMillis())
+
+            // Los eventos de Realtime se reciben en una corrutina independiente.
+            launch {
+                _eventosTabla
+                    .filter { tabla -> tabla == "*" || tabla in setTablas }
+                    .collect {
+                        ultimaEmision.set(System.currentTimeMillis())
+                        trySend(Unit)
                     }
+            }
+
+            // Sondeo de respaldo: solo refresca si Realtime no está conectado
+            // y no se ha recibido otro evento durante el intervalo configurado.
+            while (isActive) {
+                delay(intervaloFallbackMs)
+
+                val ahora = System.currentTimeMillis()
+                if (
+                    !_realtimeConectado.value &&
+                    ahora - ultimaEmision.get() >= intervaloFallbackMs
+                ) {
+                    ultimaEmision.set(ahora)
+                    trySend(Unit)
                 }
-                collector.cancel()
             }
         }.onStart {
             if (!iniciado) iniciar()

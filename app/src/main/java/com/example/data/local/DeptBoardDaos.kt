@@ -57,7 +57,7 @@ interface UsuarioDao {
     suspend fun upsertAll(usuarios: List<UsuarioEntity>)
 
     @Query(
-        "UPDATE usuarios SET nombreVisible = :nombreVisible, fotoUrl = COALESCE(:fotoUrl, fotoUrl), " +
+        "UPDATE usuarios SET nombreVisible = :nombreVisible, fotoUrl = :fotoUrl, " +
             "syncStatus = :syncStatus, updatedAtMillis = :updatedAt WHERE uid = :uid"
     )
     suspend fun actualizarPerfil(
@@ -102,7 +102,7 @@ interface PerfilPublicoDao {
     suspend fun upsertAll(perfiles: List<PerfilPublicoEntity>)
 
     @Query(
-        "UPDATE perfiles_publicos SET nombreVisible = :nombreVisible, fotoUrl = COALESCE(:fotoUrl, fotoUrl), " +
+        "UPDATE perfiles_publicos SET nombreVisible = :nombreVisible, fotoUrl = :fotoUrl, " +
             "syncStatus = :syncStatus, updatedAtMillis = :updatedAt WHERE uid = :uid"
     )
     suspend fun actualizarPerfil(

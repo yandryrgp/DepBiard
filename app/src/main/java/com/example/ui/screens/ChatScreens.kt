@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Image
@@ -121,6 +122,7 @@ fun ChatListScreen(
     var mostrarHistoriaTexto by remember { mutableStateOf(false) }
     var uriHistoriaFoto by remember { mutableStateOf<Uri?>(null) }
     var grupoEnVisor by remember { mutableStateOf<HistoriaGrupoAutor?>(null) }
+    var chatPendienteEliminar by remember { mutableStateOf<Chat?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -142,6 +144,29 @@ fun ChatListScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) uriHistoriaFoto = uri
+    }
+
+    chatPendienteEliminar?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { chatPendienteEliminar = null },
+            title = { Text("Eliminar chat") },
+            text = {
+                Text("¿Eliminar «${chat.nombre}»? Se eliminarán también sus mensajes. Esta acción no se puede deshacer.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.eliminarChat(chat.id)
+                    chatPendienteEliminar = null
+                }) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { chatPendienteEliminar = null }) {
+                    Text(stringResource(R.string.accion_cancelar))
+                }
+            }
+        )
     }
 
     if (mostrarSelectorEstado) {
@@ -508,7 +533,8 @@ fun ChatListScreen(
                                 chat = chat,
                                 usuarioActual = usuarioActual,
                                 perfiles = perfiles,
-                                onClick = { onAbrirChat(chat.id, chat.nombre) }
+                                onClick = { onAbrirChat(chat.id, chat.nombre) },
+                                onEliminar = { chatPendienteEliminar = chat }
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 78.dp),
@@ -527,8 +553,11 @@ private fun FilaChatWhatsApp(
     chat: Chat,
     usuarioActual: Usuario?,
     perfiles: Map<String, com.example.domain.model.PerfilPublico>,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onEliminar: () -> Unit
 ) {
+    val puedeEliminar = chat.tipo != TipoChat.GENERAL &&
+        chat.creadorId?.let { usuarioActual?.coincideConAutor(it) == true } == true
     val icono = when (chat.tipo) {
         TipoChat.GENERAL -> Icons.Filled.Forum
         TipoChat.COMUNIDAD -> Icons.Filled.Campaign
@@ -633,6 +662,18 @@ private fun FilaChatWhatsApp(
                     )
                     if (chat.syncStatus != SyncStatus.SINCRONIZADO) {
                         ChipEstadoSync(syncStatus = chat.syncStatus)
+                    }
+                    if (puedeEliminar) {
+                        IconButton(
+                            onClick = onEliminar,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Eliminar chat o canal",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }

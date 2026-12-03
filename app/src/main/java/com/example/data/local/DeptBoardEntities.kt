@@ -238,13 +238,13 @@ data class ChatEntity(
     val tipo: String,
     val miembros: List<String>,
     val comunidadId: String? = null,
-    val creadorId: String? = null,
     val ultimoMensajeTexto: String? = null,
     val ultimoMensajeMillis: Long = 0L,
     val ultimoMensajeAutorId: String? = null,
     val syncStatus: String = SyncStatus.SINCRONIZADO.name,
     val eliminadoLocalmente: Boolean = false,
-    val updatedAtMillis: Long = 0L
+    val updatedAtMillis: Long = 0L,
+    val creadorId: String? = null
 ) {
     fun toDomain(): Chat = Chat(
         id = id,

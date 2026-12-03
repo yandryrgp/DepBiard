@@ -691,6 +691,7 @@ fun ChatDetailScreen(
     viewModel: ChatViewModel = hiltViewModel()
 ) {
     val mensajesState by viewModel.mensajesState.collectAsStateWithLifecycle()
+    val chatActivo by viewModel.chatActivo.collectAsStateWithLifecycle()
     val texto by viewModel.textoMensaje.collectAsStateWithLifecycle()
     val progresoImagen by viewModel.progresoImagen.collectAsStateWithLifecycle()
     val errorMensaje by viewModel.errorMensaje.collectAsStateWithLifecycle()
@@ -699,6 +700,8 @@ fun ChatDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val extra = DeptBoardThemeTokens.extraColors
+    val esCreadorChat = chatActivo?.creadorId
+        ?.let { usuarioActual?.coincideConAutor(it) == true } == true
 
     LaunchedEffect(chatId) {
         viewModel.abrirChat(chatId)
@@ -847,7 +850,7 @@ fun ChatDetailScreen(
                                         nombreAutor = autor?.nombreParaMostrar ?: "Miembro",
                                         fotoAutor = autor?.fotoUrl,
                                         esMio = esMio,
-                                        puedeEliminar = esMio || esAdmin,
+                                        puedeEliminar = esMio || esAdmin || esCreadorChat,
                                         onEliminar = { viewModel.eliminarMensaje(chatId, mensaje.id) }
                                     )
                                 }

@@ -243,6 +243,7 @@ class ChatRepositoryImpl @Inject constructor(
                         nombre = nombreLimpio,
                         tipo = TipoChat.EQUIPO.name,
                         miembros = miembrosFinales,
+                        creadorId = uid,
                         syncStatus = estadoInicial.name,
                         eliminadoLocalmente = false,
                         updatedAtMillis = ahora
@@ -259,7 +260,8 @@ class ChatRepositoryImpl @Inject constructor(
                             ChatCreatePayload(
                                 nombre = nombreLimpio,
                                 tipo = TipoChat.EQUIPO.name,
-                                miembros = miembrosFinales
+                                miembros = miembrosFinales,
+                                creadorId = uid
                             )
                         ),
                         ownerLocalUid = uid,
@@ -278,6 +280,76 @@ class ChatRepositoryImpl @Inject constructor(
             throw e
         } catch (e: Exception) {
             logSupabaseError(e, OperationType.CREATE, Constantes.TABLA_CHATS, supabase.currentUserId)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun eliminarChat(chatId: String): Result<Unit> {
+        return try {
+            val uid = sesionLocalDao.obtenerUid()
+                ?: supabase.currentUserId
+                ?: return Result.failure(DeptBoardException.SinPermiso())
+            val usuario = usuarioDao.obtenerPorUidORemoteUid(uid)?.toDomain()
+                ?: return Result.failure(DeptBoardException.SinPermiso())
+            val chat = chatDao.obtenerPorId(chatId)
+                ?: return Result.failure(IllegalArgumentException("El chat ya no existe."))
+
+            val esChatEliminable = chat.tipo == TipoChat.EQUIPO.name ||
+                chat.tipo == TipoChat.COMUNIDAD.name
+            val esCreador = usuario.activo && chat.creadorId?.let(usuario::coincideConAutor) == true
+            if (!esChatEliminable || !esCreador || chatId == Constantes.CHAT_GENERAL_ID) {
+                return Result.failure(DeptBoardException.SinPermiso())
+            }
+
+            val ahora = System.currentTimeMillis()
+            val estadoInicial = if (supabase.currentUserId != null) {
+                SyncStatus.PENDIENTE
+            } else {
+                SyncStatus.ESPERANDO_AUTH
+            }
+            val archivosLocales = mutableListOf<String>()
+
+            localDb.withTransaction {
+                val operaciones = syncOperationDao.obtenerPorEntidad(SyncEntityType.CHAT.name, chatId)
+                val crearAunPendiente = operaciones.any { it.operationType == SyncOpType.CREATE.name }
+                val uploads = pendingUploadDao.obtenerPorParentId(chatId)
+                archivosLocales += uploads.map { it.localFilePath }
+                pendingUploadDao.eliminarPorParentId(chatId)
+                syncOperationDao.eliminarPorParentId(chatId)
+                mensajeChatDao.eliminarMensajesPorChat(chatId)
+
+                if (crearAunPendiente) {
+                    syncOperationDao.eliminarPorEntidad(SyncEntityType.CHAT.name, chatId)
+                    chatDao.eliminarPorId(chatId)
+                } else {
+                    chatDao.marcarEliminadoLocalmente(chatId, estadoInicial.name, ahora)
+                    syncOperationDao.eliminarPorEntidad(SyncEntityType.CHAT.name, chatId)
+                    syncOperationDao.upsert(
+                        SyncOperationEntity(
+                            id = UUID.randomUUID().toString().replace("-", "").take(20),
+                            entityType = SyncEntityType.CHAT.name,
+                            entityId = chatId,
+                            parentId = null,
+                            operationType = SyncOpType.DELETE.name,
+                            payloadJson = SyncJson.encode(DeleteEntityPayload(chatId, null)),
+                            ownerLocalUid = uid,
+                            status = estadoInicial.name,
+                            retryCount = 0,
+                            lastError = null,
+                            createdAtMillis = ahora,
+                            updatedAtMillis = ahora
+                        )
+                    )
+                }
+            }
+
+            archivosLocales.forEach { path -> runCatching { File(path).delete() } }
+            syncManager.programarSincronizacion()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logSupabaseError(e, OperationType.DELETE, "${Constantes.TABLA_CHATS}/$chatId", supabase.currentUserId)
             Result.failure(e)
         }
     }

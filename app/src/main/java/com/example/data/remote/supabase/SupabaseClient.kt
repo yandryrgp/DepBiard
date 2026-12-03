@@ -44,6 +44,11 @@ class SupabaseClient @Inject constructor(
     }
 
     private val refreshMutex = Mutex()
+    // Evita que las corrutinas que esperan el Mutex repitan inmediatamente un refresh
+    // cuando GoTrue responde 429. El estado solo se consulta/modifica bajo refreshMutex.
+    private var refreshBlockedUntilMillis = 0L
+    private var refreshBackoffMillis = 5_000L
+    private var refreshRateLimitError: DeptBoardException.ErrorRemoto? = null
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     val currentUserId: String?
@@ -113,9 +118,14 @@ class SupabaseClient @Inject constructor(
     suspend fun refreshSession(): Result<SupabaseAuthSession> = refreshMutex.withLock {
         runCatching {
             asegurarConfigurado()
+            verificarCooldownRefresh()
+
+            // Leer la sesión DESPUÉS de adquirir el Mutex. Otra operación pudo haberla
+            // renovado mientras esta corrutina esperaba.
             val actual = sessionStore.awaitLoaded()
                 ?: throw DeptBoardException.AutenticacionRequerida()
             if (!actual.estaPorExpirar() && actual.accessToken.isNotBlank()) {
+                limpiarCooldownRefresh()
                 return@runCatching actual
             }
             if (actual.refreshToken.isBlank()) {
@@ -138,6 +148,9 @@ class SupabaseClient @Inject constructor(
             } catch (e: DeptBoardException.AutenticacionRequerida) {
                 sessionStore.clearSession()
                 throw e
+            } catch (e: DeptBoardException.ErrorRemoto) {
+                registrarFalloRefresh(e)
+                throw e
             }
             val dto = json.decodeFromString(GoTrueSessionResponse.serializer(), raw)
             if (dto.accessToken.isBlank() || dto.user?.id.isNullOrBlank()) {
@@ -146,6 +159,7 @@ class SupabaseClient @Inject constructor(
             }
             val nueva = dto.toAuthSession()
             sessionStore.saveSession(nueva)
+            limpiarCooldownRefresh()
             nueva
         }
     }
@@ -411,6 +425,7 @@ class SupabaseClient @Inject constructor(
     }
 
     private suspend fun forzarRefresh(refreshToken: String): SupabaseAuthSession {
+        verificarCooldownRefresh()
         val payload = json.encodeToString(
             GoTrueRefreshRequest.serializer(),
             GoTrueRefreshRequest(refreshToken = refreshToken)
@@ -425,13 +440,48 @@ class SupabaseClient @Inject constructor(
         } catch (e: DeptBoardException.AutenticacionRequerida) {
             sessionStore.clearSession()
             throw e
+        } catch (e: DeptBoardException.ErrorRemoto) {
+            registrarFalloRefresh(e)
+            throw e
         }
         val dto = json.decodeFromString(GoTrueSessionResponse.serializer(), raw)
         if (dto.accessToken.isBlank() || dto.user?.id.isNullOrBlank()) {
             sessionStore.clearSession()
             throw DeptBoardException.AutenticacionRequerida()
         }
-        return dto.toAuthSession().also { sessionStore.saveSession(it) }
+        return dto.toAuthSession().also {
+            sessionStore.saveSession(it)
+            limpiarCooldownRefresh()
+        }
+    }
+
+    /**
+     * Debe llamarse siempre con refreshMutex adquirido. Un 429 abre una ventana
+     * de enfriamiento compartida para que las corrutinas en espera no vuelvan a
+     * golpear GoTrue de inmediato.
+     */
+    private fun verificarCooldownRefresh() {
+        if (System.currentTimeMillis() < refreshBlockedUntilMillis) {
+            throw refreshRateLimitError
+                ?: DeptBoardException.ErrorRemoto(
+                    429,
+                    "rate_limit",
+                    "Supabase Auth limitó temporalmente las renovaciones. Reintenta más tarde."
+                )
+        }
+    }
+
+    private fun registrarFalloRefresh(error: DeptBoardException.ErrorRemoto) {
+        if (error.statusCode != 429) return
+        refreshRateLimitError = error
+        refreshBlockedUntilMillis = System.currentTimeMillis() + refreshBackoffMillis
+        refreshBackoffMillis = (refreshBackoffMillis * 2L).coerceAtMost(60_000L)
+    }
+
+    private fun limpiarCooldownRefresh() {
+        refreshBlockedUntilMillis = 0L
+        refreshBackoffMillis = 5_000L
+        refreshRateLimitError = null
     }
 
     private suspend fun ejecutarSinAuthRetry(request: Request): String {

@@ -1,63 +1,54 @@
 # DECISIONES.md — Arquitectura y Suposiciones Técnicas de DeptBoard
 
-Este documento recoge las decisiones de diseño, compensaciones arquitectónicas y suposiciones adoptadas durante el desarrollo de **DeptBoard**.
+Este documento recoge las decisiones de diseño, compensaciones arquitectónicas y suposiciones adoptadas durante el desarrollo de **DeptBoard** y su migración a **Supabase Autohospedado**.
 
 ---
 
-## 1. Estrategia de autenticación por nombre de usuario (Email sintético)
+## 1. Migración de Firebase a Supabase Autohospedado
 
-- **Problema**: Firebase Authentication requiere correo electrónico o proveedor externo y no ofrece autenticación nativa únicamente con `username`.
-- **Decisión**: Se centralizó en un único punto (`com.example.core.Constantes.construirEmailSintetico(username)`) la transformación determinista `{username}@deptboard.local`.
+- **Contexto**: Firebase presenta bloqueos de acceso desde Cuba, impidiendo la sincronización en tiempo real, el inicio de sesión remoto y la subida de archivos entre dispositivos.
+- **Decisión**: Se reemplazó por completo el stack Firebase (Auth, Firestore, Storage, FCM, App Check y `google-services.json`) por un cliente nativo ligero sobre **OkHttp + kotlinx.serialization + DataStore Preferences** conectado a una instancia de **Supabase Autohospedado** (GoTrue + PostgREST + Realtime WebSocket + Storage + PostgreSQL RLS).
+- **Motivo de cliente HTTP propio frente a SDK externo**: evita dependencias pesadas o conflictos binarios de Ktor/Kotlin y permite control exacto de cabeceras `apikey`/`Authorization`, refresco mutex ante HTTP 401 y degradación automática a polling cuando un proxy de intranet no permite WebSockets.
+
+## 2. Estrategia de autenticación por nombre de usuario (Email sintético)
+
+- **Problema**: GoTrue (`/auth/v1`) requiere correo electrónico o teléfono para autenticar con contraseña y no admite `username` aislado de forma nativa.
+- **Decisión**: Se mantiene un único punto en `com.example.core.Constantes.construirEmailSintetico(username)` que genera `{username}@deptboard.local`.
+- **Requisito en servidor**: `GOTRUE_MAILER_AUTOCONFIRM=true` para que `/auth/v1/signup` devuelva `access_token` y `refresh_token` de inmediato sin enviar correo real.
 - **Privacidad y UX**:
-  - La interfaz nunca solicita ni muestra correos electrónicos reales ni sintéticos.
-  - En `usuarios/{uid}` solo se persiste el `username` real validado con `^[a-z0-9_]{3,20}$`.
-  - La unicidad del `username` queda garantizada de forma atómica tanto por Firebase Auth (`FirebaseAuthUserCollisionException`) como por el documento único en `usuarios/{uid}`.
-  - Los errores de credenciales en Login se enmascaran con el mensaje genérico `"Usuario o contraseña incorrectos"`.
+  - La interfaz jamás solicita ni expone correos reales ni sintéticos.
+  - Los errores de inicio de sesión se unifican bajo `"Usuario o contraseña incorrectos"`.
+  - Si un usuario olvida su contraseña, el `ADMIN` desactiva su cuenta anterior y emite una nueva invitación (o actualiza la clave desde Supabase Studio).
 
-## 2. Recuperación de contraseña sin correo real
+## 3. Control de acceso en servidor mediante PostgreSQL RLS y RPCs `SECURITY DEFINER`
 
-- **Decisión**: Dado que `@deptboard.local` es un dominio sintético interno que no recibe correo electrónico, la recuperación automática por email está deshabilitada intencionadamente.
-- **Flujo operativo**: El administrador desactiva la cuenta afectada desde el Panel Admin y emite un nuevo código de invitación (o actualiza la contraseña directamente desde la consola de Firebase Authentication).
+- **Registro cerrado sin escalada de privilegios (`reclamar_invitacion`)**:
+  - La tabla `public.invitaciones` solo es accesible directamente por `ADMIN`.
+  - Tras crear la sesión en GoTrue, el cliente llama a la RPC `public.reclamar_invitacion(p_codigo, p_username)`, que bloquea la fila de la invitación (`FOR UPDATE`), verifica `usada = false` (sin fecha de expiración), inserta `usuarios` con `rol_asignado`, marca `usada = true` e incorpora al usuario a `chats('general')` y `comunidades('deptboard_general')` en una sola transacción PostgreSQL.
+- **Bootstrap del primer administrador (`bootstrap_admin_inicial`)**:
+  - Permite vincular la cuenta local preconfigurada `yandry` verificando `v_username = 'yandry'`, email JWT `yandry@deptboard.local` y que no exista todavía ningún `ADMIN` remoto en `public.usuarios`.
+- **Proyección automática de perfiles públicos**:
+  - Un trigger `AFTER INSERT OR UPDATE ON public.usuarios` (`sync_perfil_publico`) mantiene sincronizada `public.perfiles_publicos` para que cualquier miembro activo vea nombres visibles, avatares y roles sin abrir `public.usuarios` (protegida solo para el propio usuario y `ADMIN`).
+- **Advertencia de seguridad en APK**: `BuildConfig.SUPABASE_ANON_KEY` es una clave pública de cliente extraíble del APK; la seguridad efectiva depende al 100% de las políticas RLS y funciones `SECURITY DEFINER` de `supabase/schema.sql`.
 
-## 3. Privacidad mínima y separación `usuarios` vs `perfiles_publicos`
+## 4. Refresco automático de JWT (Mutex + Reintento 401)
 
-- **Requisito**: En `usuarios/{uid}` solo se almacenan datos mínimos (`username`, `rol`, `fechaAlta`, `activo`, `nombreVisible?`, `fotoUrl?`, `fcmToken?`), y únicamente el propio usuario y el `ADMIN` pueden leer `usuarios/{uid}`.
-- **Decisión**: Para poder mostrar el nombre visible y avatar del autor en publicaciones, comentarios y mensajes del chat sin abrir la lectura de `usuarios/{uid}` (que contiene `fcmToken` y estado `activo`) a todos los miembros, se mantiene una proyección mínima no sensible `perfiles_publicos/{uid}` (`username`, `nombreVisible`, `fotoUrl`, `rol`) sincronizada en el registro y al editar perfil o rol.
+- **Decisión**: `SupabaseSessionStore` persiste `accessToken`, `refreshToken`, `userId` y `expiresAtEpochSec` en **DataStore Preferences** (`deptboard_supabase_auth`).
+- **Comportamiento**: Antes de cada petición autenticada, `SupabaseClient` verifica si el token está próximo a expirar y, si el servidor responde `401`, adquiere `refreshMutex` para ejecutar `/auth/v1/token?grant_type=refresh_token` una única vez entre corrutinas concurrentes y reintentar la operación con el nuevo `accessToken`.
 
-## 4. Transacción atómica de registro cerrado e integridad de roles en servidor
+## 5. Sincronización en tiempo real (WebSocket Phoenix + Polling de respaldo)
 
-- **Problema**: En `firestore.rules`, un cliente malicioso podría intentar crear su documento `usuarios/{uid}` con `rol: "ADMIN"` saltándose la app.
-- **Decisión**: Durante el registro (`AuthRepositoryImpl.registrarConInvitacion`), tras validar previamente la invitación y crear la cuenta en Auth, se ejecuta una transacción atómica que escribe:
-  1. `usuarios/{uid}`
-  2. `perfiles_publicos/{uid}`
-  3. `registros/{uid}` con `{ codigo }`
-  4. Actualiza `invitaciones/{codigo}` con `{ usada: true }`
-- En `firestore.rules`, `allow create` sobre `usuarios/{uid}` utiliza `getAfter()` sobre `registros/{uid}` e `invitaciones/{codigo}` para exigir que la invitación exista, no esté usada ni expirada, se marque como usada en la misma transacción y que `rol` coincida exactamente con `invitaciones/{codigo}.rolAsignado`.
-- Si la transacción de Firestore falla, el repositorio ejecuta un rollback eliminando el usuario recién creado en Firebase Auth para no dejar cuentas huérfanas.
+- **Decisión**: `SupabaseRealtimeSync` mantiene una única conexión WebSocket compartida hacia `/realtime/v1/websocket?apikey=...&vsn=1.0.0` (protocolo Phoenix `phx_join` sobre `realtime:public:{tabla}` con `access_token` del usuario) con heartbeat cada 25s y reconexión automática.
+- **Respaldo offline/intranet**: Si el WebSocket no está disponible o un proxy bloquea `wss://`/`ws://`, emite un pulso de refresco de respaldo cada 25 segundos para que la UI siga recibiendo cambios de otros dispositivos.
+- **Notificaciones locales**: Al perder conectividad con FCM de Google, `DeptBoardNotificationHelper` muestra notificaciones locales de Android cuando llegan publicaciones oficiales nuevas o mensajes nuevos recibidos por sincronización mientras la app o los listeners están activos.
 
-## 5. Instancia de Firestore con Database ID configurable
+## 6. Arquitectura Offline-First, Outbox y compatibilidad de migración Room v3
 
-- **Decisión**: `FirebaseModule` resuelve `R.string.firestore_database_id` (generado en `app/src/main/res/values/firebase_applet_config.xml`) e inicializa `FirebaseFirestore.getInstance(databaseId)`, cayendo a la instancia por defecto solo si el recurso estuviese vacío. Esto garantiza compatibilidad tanto con entornos Firestore Enterprise con base nombrada como con proyectos estándar `(default)`.
+- **SQLite como fuente de verdad local**: Todas las pantallas observan `Flow` desde Room (`deptboard.db`), mientras los repositorios reconcilian snapshots remotos mediante `SyncReconciler`, protegiendo operaciones pendientes y *tombstones* (`eliminadoLocalmente = true`).
+- **Cola Outbox (`sync_operations` y `pending_uploads`)**: Toda escritura local se guarda en `localDb.withTransaction` junto con su operación Outbox y se procesa mediante `SyncManager` + `SyncWorker` (`WorkManager` con `NetworkType.CONNECTED` y backoff exponencial), remapeando `localUid → remoteUid`.
+- **Compatibilidad binaria Room v1 → v2 → v3**: Para no requerir una migración SQL destructiva ni `ALTER TABLE RENAME COLUMN` en dispositivos ya instalados, `UsuarioEntity` conserva los nombres de columna SQLite históricos (`fcmToken`, `esCuentaFirebase`, `firebaseUid`) mapeados mediante `@ColumnInfo` a las propiedades Kotlin `pushToken`, `esCuentaRemota` y `remoteUid`.
 
-## 6. Reglas de Firebase Storage y base de datos nombrada
+## 7. Red local / Intranet y selección de archivos sin permisos invasivos
 
-- **Suposición**: En Firebase Storage Security Rules, la función `firestore.get(...)` solo permite consultar la base `(default)` del proyecto. Por ello, `storage.rules` valida autenticación (`request.auth != null`), propiedad en `/perfiles/{uid}`, límites de tamaño (10 MB imágenes, 20 MB documentos) y tipos MIME permitidos; si el proyecto despliega Firestore en `(default)`, se incluye comentada la línea exacta para reforzar el rol `ADMIN`/`EDITOR` en `/publicaciones/{pubId}`.
-
-## 7. Selección multimedia respetando privacidad (Google Play)
-
-- **Decisión**: No se solicitan permisos invasivos de almacenamiento (`READ_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`).
-  - Imágenes de publicaciones, chat y foto de perfil utilizan el selector del sistema sin permisos (`ActivityResultContracts.PickVisualMedia`).
-  - Documentos PDF/Word utilizan Storage Access Framework (`ActivityResultContracts.OpenDocument`).
-  - Solo se declara `POST_NOTIFICATIONS` para avisos push en Android 13+ (API 33+).
-
-## 8. Compatibilidad Hilt + Kotlin 2.4.21
-
-- **Decisión**: En `app/build.gradle.kts`, se fuerza `org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.21` mediante `configurations.configureEach { resolutionStrategy.force(...) }` para que el procesamiento de componentes Hilt (`hiltJavaCompileDebug`) lea correctamente los metadatos generados por el compilador Kotlin `2.4.21`.
-
-## 9. Persistencia local sin conexión y semilla del primer administrador (`Yandry`)
-
-- **Decisión**: Se incorpora una base de datos local **Room (`deptboard.db`)** con DAOs reactivos (`Flow`) para sesión (`sesion_local`), usuarios, perfiles públicos, publicaciones, comentarios, chats, mensajes e invitaciones, junto con `PersistentCacheSettings` ilimitado en Firestore.
-- **Autenticación offline y seguridad**: `DeptBoardDatabaseSeeder` inicializa de forma idempotente al primer administrador `yandry` (`nombreVisible = "Yandry"`, `rol = ADMIN`) guardando exclusivamente `salt` + hash **PBKDF2-HMAC-SHA256** (100.000 iteraciones) en `PasswordHasher`, sin almacenar contraseñas en texto plano en código ni en SQLite. Las pantallas de acceso normalizan automáticamente mayúsculas/espacios (`Yandry` → `yandry`).
-- **Archivos sin conexión**: `StorageRepositoryImpl` guarda copia persistente en `filesDir/deptboard_media/` antes de intentar subir a Firebase Storage, y `FileProvider` expone de forma segura los documentos PDF/Word locales a aplicaciones externas.
-
-
+- **Tráfico HTTP en intranet**: `network_security_config.xml` habilita tráfico en claro cuando un departamento hospeda Supabase en una red local sin TLS (`http://192.168.x.x:8000`); en despliegues expuestos a Internet se debe usar `https://`.
+- **Privacidad Google Play**: Se mantienen `PickVisualMedia` y `OpenDocument` (zero-permission media pickers), evitando `READ_EXTERNAL_STORAGE` o `READ_MEDIA_IMAGES`.

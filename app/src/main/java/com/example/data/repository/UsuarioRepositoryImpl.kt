@@ -1,187 +1,261 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.core.Constantes
 import com.example.core.DeptBoardException
 import com.example.core.NetworkMonitor
 import com.example.core.OperationType
-import com.example.core.handleFirestoreError
+import com.example.core.SyncManager
+import com.example.core.SyncReconciler
+import com.example.core.logSupabaseError
+import com.example.data.local.DeptBoardDatabase
 import com.example.data.local.DeptBoardDatabaseSeeder
 import com.example.data.local.PerfilPublicoDao
 import com.example.data.local.SesionLocalDao
+import com.example.data.local.SyncOperationDao
+import com.example.data.local.SyncOperationEntity
 import com.example.data.local.UsuarioDao
-import com.example.data.local.toEntity
-import com.example.data.remote.PerfilPublicoDto
-import com.example.data.remote.UsuarioDto
+import com.example.data.remote.supabase.SupabaseClient
+import com.example.data.remote.supabase.SupabasePerfilPublicoDto
+import com.example.data.remote.supabase.SupabaseRealtimeSync
+import com.example.data.remote.supabase.SupabaseUsuarioDto
+import com.example.data.sync.SyncJson
+import com.example.data.sync.UsuarioUpdatePerfilPayload
 import com.example.domain.model.PerfilPublico
+import com.example.domain.model.SyncEntityType
+import com.example.domain.model.SyncOpType
+import com.example.domain.model.SyncStatus
 import com.example.domain.model.Usuario
 import com.example.domain.repository.UsuarioRepository
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.snapshots
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class UsuarioRepositoryImpl @Inject constructor(
-    private val auth: FirebaseAuth,
-    private val db: FirebaseFirestore,
-    private val messaging: FirebaseMessaging,
+    private val supabase: SupabaseClient,
+    private val realtimeSync: SupabaseRealtimeSync,
+    private val localDb: DeptBoardDatabase,
     private val seeder: DeptBoardDatabaseSeeder,
     private val sesionLocalDao: SesionLocalDao,
     private val usuarioDao: UsuarioDao,
     private val perfilPublicoDao: PerfilPublicoDao,
-    private val networkMonitor: NetworkMonitor
+    private val syncOperationDao: SyncOperationDao,
+    private val networkMonitor: NetworkMonitor,
+    private val syncManager: SyncManager,
+    private val syncReconciler: SyncReconciler
 ) : UsuarioRepository {
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observarUsuarioActual(uid: String): Flow<Usuario?> = channelFlow {
         seeder.asegurarDatosIniciales()
 
-        val syncJob = if (auth.currentUser?.uid == uid) {
-            launch {
-                val docRef = db.collection(Constantes.COLECCION_USUARIOS).document(uid)
-                docRef.snapshots()
-                    .catch { error ->
-                        if (error is CancellationException && error.cause == null) throw error
-                        handleFirestoreError(error, OperationType.GET, docRef.path, auth)
+        val syncJob = launch {
+            combine(
+                syncManager.observarRemoteUid(),
+                networkMonitor.isConnected
+            ) { remoteUid, conectado -> remoteUid to conectado }
+                .flatMapLatest { (remoteUid, conectado) ->
+                    val localUser = usuarioDao.obtenerPorUid(uid)
+                    val targetRemoteUid = localUser?.remoteUid
+                        ?: if (remoteUid != null && (uid == remoteUid || localUser?.esCuentaRemota == true)) remoteUid else null
+
+                    if (conectado &&
+                        supabase.config.estaConfigurado &&
+                        remoteUid != null &&
+                        targetRemoteUid == remoteUid
+                    ) {
+                        realtimeSync.observarRefrescosTabla(Constantes.TABLA_USUARIOS)
+                            .let { flow ->
+                                kotlinx.coroutines.flow.flow {
+                                    flow.collect { emit(remoteUid) }
+                                }
+                            }
+                    } else {
+                        emptyFlow()
                     }
-                    .collect { snapshot ->
-                        val remoto = snapshot.toObject(
-                            UsuarioDto::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                }
+                .collect { remoteUid ->
+                    runCatching {
+                        val remoto = supabase.selectSingleOrNull<SupabaseUsuarioDto>(
+                            table = Constantes.TABLA_USUARIOS,
+                            query = "select=*&uid=eq.${supabase.encodeQuery(remoteUid)}"
                         )?.toDomain()
                         if (remoto != null) {
-                            val existente = usuarioDao.obtenerPorUid(uid)
-                            val entity = remoto.toEntity(
-                                passwordSalt = existente?.passwordSalt,
-                                passwordHash = existente?.passwordHash,
-                                esCuentaFirebase = true
-                            )
-                            usuarioDao.upsert(entity)
-                            perfilPublicoDao.upsert(entity.toPerfilPublicoEntity())
+                            syncReconciler.reconciliarUsuarios(listOf(remoto))
                         }
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        logSupabaseError(err, OperationType.GET, "${Constantes.TABLA_USUARIOS}/$remoteUid", remoteUid)
                     }
-            }
-        } else {
-            null
+                }
         }
 
         usuarioDao.observarPorUid(uid)
-            .map { it?.toDomain() }
-            .collect { send(it) }
+            .collect { entity -> send(entity?.toDomain()) }
 
-        syncJob?.cancel()
+        syncJob.cancel()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observarPerfilesPublicos(): Flow<Map<String, PerfilPublico>> = channelFlow {
         seeder.asegurarDatosIniciales()
 
-        val syncJob = if (auth.currentUser != null) {
-            launch {
-                val colRef = db.collection(Constantes.COLECCION_PERFILES_PUBLICOS)
-                colRef.snapshots()
-                    .catch { error ->
-                        if (error is CancellationException && error.cause == null) throw error
-                        handleFirestoreError(error, OperationType.LIST, colRef.path, auth)
+        val syncJob = launch {
+            combine(
+                syncManager.observarRemoteUid(),
+                networkMonitor.isConnected
+            ) { remoteUid, conectado -> remoteUid to conectado }
+                .flatMapLatest { (remoteUid, conectado) ->
+                    if (conectado && supabase.config.estaConfigurado && remoteUid != null) {
+                        realtimeSync.observarRefrescosTabla(Constantes.TABLA_PERFILES_PUBLICOS)
+                    } else {
+                        emptyFlow()
                     }
-                    .collect { snapshot ->
-                        val entidades = snapshot.toObjects(PerfilPublicoDto::class.java)
-                            .map { it.toDomain().toEntity() }
-                        if (entidades.isNotEmpty()) {
-                            perfilPublicoDao.upsertAll(entidades)
-                        }
+                }
+                .collect {
+                    runCatching {
+                        val remotos = supabase.selectList<SupabasePerfilPublicoDto>(
+                            table = Constantes.TABLA_PERFILES_PUBLICOS,
+                            query = "select=*"
+                        ).map { it.toDomain() }
+                        syncReconciler.reconciliarPerfilesPublicos(remotos)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        logSupabaseError(err, OperationType.LIST, Constantes.TABLA_PERFILES_PUBLICOS, supabase.currentUserId)
                     }
-            }
-        } else {
-            null
+                }
         }
 
-        perfilPublicoDao.observarTodos()
-            .map { lista -> lista.map { it.toDomain() }.associateBy { it.uid } }
-            .collect { send(it) }
+        combine(
+            perfilPublicoDao.observarTodos(),
+            usuarioDao.observarTodos()
+        ) { perfilesEntities, usuariosEntities ->
+            val mapa = mutableMapOf<String, PerfilPublico>()
+            perfilesEntities.forEach { entity ->
+                val domain = entity.toDomain()
+                mapa[domain.uid] = domain
+            }
+            // Asegura resolución cruzada entre UID local (p.ej. admin_yandry) y remoteUid
+            usuariosEntities.forEach { u ->
+                val rUid = u.remoteUid
+                if (!rUid.isNullOrBlank()) {
+                    val perfil = mapa[rUid] ?: mapa[u.uid] ?: u.toPerfilPublicoEntity().toDomain()
+                    mapa.putIfAbsent(u.uid, perfil.copy(uid = u.uid))
+                    mapa.putIfAbsent(rUid, perfil.copy(uid = rUid))
+                }
+            }
+            mapa
+        }.collect { send(it) }
 
-        syncJob?.cancel()
+        syncJob.cancel()
     }
 
     override suspend fun actualizarPerfil(nombreVisible: String?, fotoUrl: String?): Result<Unit> {
         return try {
             val uid = sesionLocalDao.obtenerUid()
-                ?: auth.currentUser?.uid
+                ?: supabase.currentUserId
                 ?: return Result.failure(DeptBoardException.SinPermiso())
 
             val nombreLimpio = nombreVisible?.trim().orEmpty()
             val fotoLimpia = fotoUrl?.trim()?.takeIf { it.isNotEmpty() }
+            val ahora = System.currentTimeMillis()
+            val payloadJson = SyncJson.encode(
+                UsuarioUpdatePerfilPayload(
+                    nombreVisible = nombreLimpio,
+                    fotoUrl = fotoLimpia
+                )
+            )
+            val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
 
-            usuarioDao.actualizarPerfil(uid, nombreLimpio, fotoLimpia)
-            perfilPublicoDao.actualizarPerfil(uid, nombreLimpio, fotoLimpia)
+            localDb.withTransaction {
+                usuarioDao.actualizarPerfil(uid, nombreLimpio, fotoLimpia, estadoInicial.name, ahora)
+                perfilPublicoDao.actualizarPerfil(uid, nombreLimpio, fotoLimpia, estadoInicial.name, ahora)
 
-            if (auth.currentUser?.uid == uid && networkMonitor.estaConectadoAhora()) {
-                runCatching {
-                    val usuarioRef = db.collection(Constantes.COLECCION_USUARIOS).document(uid)
-                    val perfilRef = db.collection(Constantes.COLECCION_PERFILES_PUBLICOS).document(uid)
-
-                    val updatesUsuario = mutableMapOf<String, Any>("nombreVisible" to nombreLimpio)
-                    val updatesPerfil = mutableMapOf<String, Any>("nombreVisible" to nombreLimpio)
-                    if (fotoLimpia != null) {
-                        updatesUsuario["fotoUrl"] = fotoLimpia
-                        updatesPerfil["fotoUrl"] = fotoLimpia
-                    }
-
-                    db.runBatch { batch ->
-                        batch.update(usuarioRef, updatesUsuario)
-                        batch.update(perfilRef, updatesPerfil)
-                    }.await()
-                }
+                syncOperationDao.eliminarPorEntidadYTipo(
+                    SyncEntityType.USUARIO.name,
+                    uid,
+                    SyncOpType.UPDATE.name
+                )
+                syncOperationDao.upsert(
+                    SyncOperationEntity(
+                        id = UUID.randomUUID().toString().replace("-", "").take(20),
+                        entityType = SyncEntityType.USUARIO.name,
+                        entityId = uid,
+                        parentId = null,
+                        operationType = SyncOpType.UPDATE.name,
+                        payloadJson = payloadJson,
+                        ownerLocalUid = uid,
+                        status = estadoInicial.name,
+                        retryCount = 0,
+                        lastError = null,
+                        createdAtMillis = ahora,
+                        updatedAtMillis = ahora
+                    )
+                )
             }
 
+            syncManager.programarSincronizacion()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, Constantes.COLECCION_USUARIOS, auth)
+            logSupabaseError(e, OperationType.UPDATE, Constantes.TABLA_USUARIOS, supabase.currentUserId)
             Result.failure(e)
         }
     }
 
-    override suspend fun sincronizarTokenFcm(uid: String?) {
-        val targetUid = uid ?: sesionLocalDao.obtenerUid() ?: auth.currentUser?.uid ?: return
-        if (!networkMonitor.estaConectadoAhora()) return
-        runCatching {
-            messaging.subscribeToTopic(Constantes.TOPICO_PUBLICACIONES_OFICIALES).await()
-            messaging.subscribeToTopic(Constantes.TOPICO_CHAT_GENERAL).await()
-            val token = messaging.token.await()
-            if (token.isNotBlank()) {
-                usuarioDao.actualizarFcmToken(targetUid, token)
-                if (auth.currentUser?.uid == targetUid) {
-                    db.collection(Constantes.COLECCION_USUARIOS)
-                        .document(targetUid)
-                        .update("fcmToken", token)
-                        .await()
-                }
+    override suspend fun sincronizarPushToken(uid: String?) {
+        val targetLocalUid = uid ?: sesionLocalDao.obtenerUid() ?: supabase.currentUserId ?: return
+        val existente = runCatching { usuarioDao.obtenerPorUid(targetLocalUid) }.getOrNull()
+        val token = existente?.pushToken?.takeIf { it.isNotBlank() } ?: return
+        val targetRemoteUid = existente.remoteUid ?: targetLocalUid
+        if (supabase.currentUserId == targetRemoteUid &&
+            networkMonitor.estaConectadoAhora() &&
+            supabase.config.estaConfigurado
+        ) {
+            runCatching {
+                supabase.patch(
+                    table = Constantes.TABLA_USUARIOS,
+                    filterQuery = "uid=eq.${supabase.encodeQuery(targetRemoteUid)}",
+                    body = buildJsonObject { put("push_token", token) }
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                logSupabaseError(err, OperationType.UPDATE, "${Constantes.TABLA_USUARIOS}/$targetRemoteUid", targetRemoteUid)
             }
         }
     }
 
-    override suspend fun guardarTokenFcm(token: String) {
-        val uid = sesionLocalDao.obtenerUid() ?: auth.currentUser?.uid ?: return
+    override suspend fun guardarPushToken(token: String) {
+        val localUid = sesionLocalDao.obtenerUid() ?: supabase.currentUserId ?: return
         if (token.isBlank()) return
-        runCatching { usuarioDao.actualizarFcmToken(uid, token) }
-        if (auth.currentUser?.uid == uid && networkMonitor.estaConectadoAhora()) {
+        runCatching { usuarioDao.actualizarPushToken(localUid, token) }
+        val usuario = runCatching { usuarioDao.obtenerPorUid(localUid) }.getOrNull()
+        val targetRemoteUid = usuario?.remoteUid ?: localUid
+        if (supabase.currentUserId == targetRemoteUid &&
+            networkMonitor.estaConectadoAhora() &&
+            supabase.config.estaConfigurado
+        ) {
             runCatching {
-                db.collection(Constantes.COLECCION_USUARIOS)
-                    .document(uid)
-                    .update(mapOf("fcmToken" to token))
-                    .await()
-            }.onFailure {
-                handleFirestoreError(it, OperationType.UPDATE, "${Constantes.COLECCION_USUARIOS}/$uid", auth)
+                supabase.patch(
+                    table = Constantes.TABLA_USUARIOS,
+                    filterQuery = "uid=eq.${supabase.encodeQuery(targetRemoteUid)}",
+                    body = buildJsonObject { put("push_token", token) }
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                logSupabaseError(err, OperationType.UPDATE, "${Constantes.TABLA_USUARIOS}/$targetRemoteUid", targetRemoteUid)
             }
         }
     }

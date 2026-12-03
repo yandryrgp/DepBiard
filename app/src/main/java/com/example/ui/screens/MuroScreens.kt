@@ -59,6 +59,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,12 +86,14 @@ import com.example.domain.model.Usuario
 import java.io.File
 import com.example.ui.components.AvatarUsuario
 import com.example.ui.components.BadgeCategoria
+import com.example.ui.components.ChipEstadoSync
 import com.example.ui.components.DateFormatter
 import com.example.ui.components.DialogoConfirmacion
 import com.example.ui.components.EstadoCarga
 import com.example.ui.components.EstadoError
 import com.example.ui.components.EstadoVacio
 import com.example.ui.components.TarjetaPublicacion
+import com.example.ui.theme.DeptBoardThemeTokens
 import com.example.ui.viewmodel.CrearPublicacionViewModel
 import com.example.ui.viewmodel.DetallePublicacionUiState
 import com.example.ui.viewmodel.DetallePublicacionViewModel
@@ -111,6 +114,7 @@ fun MuroScreen(
     val consulta by viewModel.consultaBusqueda.collectAsStateWithLifecycle()
     val refrescando by viewModel.refrescando.collectAsStateWithLifecycle()
     val perfiles by viewModel.perfiles.collectAsStateWithLifecycle()
+    val extra = DeptBoardThemeTokens.extraColors
 
     Scaffold(
         modifier = modifier,
@@ -118,8 +122,8 @@ fun MuroScreen(
             if (usuarioActual?.rol?.puedePublicarEnMuro == true) {
                 FloatingActionButton(
                     onClick = onCrearPublicacion,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = extra.unreadBadge,
+                    contentColor = extra.onUnreadBadge,
                     modifier = Modifier.testTag("muro_fab_crear")
                 ) {
                     Icon(
@@ -250,9 +254,16 @@ fun CrearPublicacionScreen(
         }
     }
 
+    val extra = DeptBoardThemeTokens.extraColors
+
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = extra.headerBackground,
+                    titleContentColor = extra.headerContent,
+                    navigationIconContentColor = extra.headerContent
+                ),
                 title = { Text(stringResource(R.string.crear_pub_titulo)) },
                 navigationIcon = {
                     IconButton(onClick = onVolver) {
@@ -459,7 +470,7 @@ fun DetallePublicacionScreen(
     val pubActual = (uiState as? DetallePublicacionUiState.Exito)?.publicacion
     val esAdmin = usuarioActual?.rol?.esAdmin == true
     val puedeBorrarPub = pubActual != null &&
-        (esAdmin || pubActual.autorId == usuarioActual?.uid)
+        (esAdmin || usuarioActual?.coincideConAutor(pubActual.autorId) == true)
 
     if (mostrarDialogoEliminar) {
         DialogoConfirmacion(
@@ -474,10 +485,18 @@ fun DetallePublicacionScreen(
         )
     }
 
+    val extra = DeptBoardThemeTokens.extraColors
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = extra.headerBackground,
+                    titleContentColor = extra.headerContent,
+                    navigationIconContentColor = extra.headerContent,
+                    actionIconContentColor = extra.headerContent
+                ),
                 title = { Text(stringResource(R.string.detalle_pub_titulo)) },
                 navigationIcon = {
                     IconButton(onClick = onVolver) {
@@ -557,6 +576,7 @@ fun DetallePublicacionScreen(
                                         )
                                     }
                                 }
+                                ChipEstadoSync(pub.syncStatus)
                             }
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(pub.titulo, style = MaterialTheme.typography.headlineSmall)
@@ -647,7 +667,7 @@ fun DetallePublicacionScreen(
                         } else {
                             items(estado.comentarios, key = { it.id }) { comentario ->
                                 val autorCom = perfiles[comentario.autorId]
-                                val puedeBorrarCom = esAdmin || comentario.autorId == usuarioActual?.uid
+                                val puedeBorrarCom = esAdmin || usuarioActual?.coincideConAutor(comentario.autorId) == true
                                 Card(
                                     colors = CardDefaults.cardColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
@@ -678,6 +698,7 @@ fun DetallePublicacionScreen(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                                ChipEstadoSync(comentario.syncStatus)
                                             }
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(comentario.texto, style = MaterialTheme.typography.bodyMedium)

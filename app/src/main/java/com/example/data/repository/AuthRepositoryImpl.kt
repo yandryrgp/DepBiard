@@ -6,7 +6,8 @@ import com.example.core.DeptBoardException
 import com.example.core.NetworkMonitor
 import com.example.core.OperationType
 import com.example.core.PasswordHasher
-import com.example.core.handleFirestoreError
+import com.example.core.SyncManager
+import com.example.core.logSupabaseError
 import com.example.data.local.DeptBoardDatabase
 import com.example.data.local.DeptBoardDatabaseSeeder
 import com.example.data.local.InvitacionDao
@@ -16,44 +17,38 @@ import com.example.data.local.SesionLocalEntity
 import com.example.data.local.UsuarioDao
 import com.example.data.local.UsuarioEntity
 import com.example.data.local.toEntity
-import com.example.data.remote.InvitacionDto
-import com.example.data.remote.UsuarioDto
+import com.example.data.remote.supabase.BootstrapAdminParams
+import com.example.data.remote.supabase.ReclamarInvitacionParams
+import com.example.data.remote.supabase.SupabaseClient
+import com.example.data.remote.supabase.SupabaseRealtimeSync
+import com.example.data.remote.supabase.SupabaseUsuarioDto
 import com.example.domain.model.RolUsuario
+import com.example.domain.model.SyncStatus
 import com.example.domain.model.Usuario
 import com.example.domain.repository.AuthRepository
-import com.google.firebase.FirebaseNetworkException
-import com.google.firebase.auth.EmailAuthProvider
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthException
-import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
-import com.google.firebase.auth.FirebaseAuthInvalidUserException
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class AuthRepositoryImpl @Inject constructor(
-    private val auth: FirebaseAuth,
-    private val db: FirebaseFirestore,
-    private val messaging: FirebaseMessaging,
+    private val supabase: SupabaseClient,
+    private val realtimeSync: SupabaseRealtimeSync,
     private val localDb: DeptBoardDatabase,
     private val seeder: DeptBoardDatabaseSeeder,
     private val sesionLocalDao: SesionLocalDao,
     private val usuarioDao: UsuarioDao,
     private val perfilPublicoDao: PerfilPublicoDao,
     private val invitacionDao: InvitacionDao,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val syncManager: SyncManager
 ) : AuthRepository {
 
     @Volatile
@@ -63,18 +58,22 @@ class AuthRepositoryImpl @Inject constructor(
         sesionLocalDao.observarUid()
             .onStart {
                 seeder.asegurarDatosIniciales()
+                supabase.sessionStore.awaitLoaded()
                 val localUid = sesionLocalDao.obtenerUid()
-                val fbUid = auth.currentUser?.uid
-                if (localUid == null && fbUid != null) {
-                    sesionLocalDao.guardarSesion(SesionLocalEntity(uid = fbUid))
-                    uidCache = fbUid
+                val remoteUid = supabase.currentUserId
+                if (localUid == null && remoteUid != null) {
+                    val existente = usuarioDao.obtenerPorRemoteUid(remoteUid)
+                        ?: usuarioDao.obtenerPorUid(remoteUid)
+                    val resuelto = existente?.uid ?: remoteUid
+                    sesionLocalDao.guardarSesion(SesionLocalEntity(uid = resuelto))
+                    uidCache = resuelto
                 } else {
-                    uidCache = localUid ?: fbUid
+                    uidCache = localUid ?: remoteUid
                 }
             }
             .onEach { uid -> uidCache = uid }
 
-    override fun obtenerUidActual(): String? = uidCache ?: auth.currentUser?.uid
+    override fun obtenerUidActual(): String? = uidCache ?: supabase.currentUserId
 
     override suspend fun iniciarSesion(username: String, password: String): Result<Usuario> {
         return try {
@@ -82,15 +81,21 @@ class AuthRepositoryImpl @Inject constructor(
             val usernameLimpio = username.trim().lowercase()
             val usuarioLocal = usuarioDao.obtenerPorUsername(usernameLimpio)
 
-            // Si hay red y el usuario es remoto (o aún no está en caché local), intentar Firebase Auth primero
-            if (networkMonitor.estaConectadoAhora() && (usuarioLocal == null || usuarioLocal.esCuentaFirebase)) {
-                val resultadoFirebase = intentarLoginFirebase(usernameLimpio, password, usuarioLocal)
-                if (resultadoFirebase != null) {
-                    return resultadoFirebase
+            if (networkMonitor.estaConectadoAhora() &&
+                supabase.config.estaConfigurado &&
+                (usuarioLocal == null || usuarioLocal.esCuentaRemota)
+            ) {
+                val resultadoRemoto = intentarLoginSupabase(usernameLimpio, password, usuarioLocal)
+                if (resultadoRemoto != null) {
+                    return resultadoRemoto
+                }
+                if (usuarioLocal?.esCuentaRemota == true &&
+                    !PasswordHasher.verificar(password, usuarioLocal.passwordSalt, usuarioLocal.passwordHash)
+                ) {
+                    return Result.failure(Exception("Usuario o contraseña incorrectos"))
                 }
             }
 
-            // Validación local persistente (funciona sin conexión y para el admin inicial Yandry)
             if (usuarioLocal != null &&
                 PasswordHasher.verificar(password, usuarioLocal.passwordSalt, usuarioLocal.passwordHash)
             ) {
@@ -99,6 +104,13 @@ class AuthRepositoryImpl @Inject constructor(
                     return Result.failure(DeptBoardException.CuentaDesactivada())
                 }
                 guardarSesionLocal(usuarioLocal.uid)
+                if (usuarioLocal.esCuentaRemota &&
+                    networkMonitor.estaConectadoAhora() &&
+                    supabase.currentUserId != null
+                ) {
+                    syncManager.reactivarPendientesTrasVinculacion(usuarioLocal.uid)
+                    syncManager.programarSincronizacion()
+                }
                 return Result.success(usuarioLocal.toDomain())
             }
 
@@ -106,90 +118,262 @@ class AuthRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, Constantes.COLECCION_USUARIOS, auth)
+            logSupabaseError(e, OperationType.AUTH, Constantes.TABLA_USUARIOS, supabase.currentUserId)
             Result.failure(e)
         }
     }
 
-    private suspend fun intentarLoginFirebase(
+    private suspend fun intentarLoginSupabase(
         usernameLimpio: String,
         password: String,
         usuarioLocal: UsuarioEntity?
     ): Result<Usuario>? {
-        return try {
-            val emailSintetico = Constantes.construirEmailSintetico(usernameLimpio)
-            val authRes = runCatching {
-                auth.signInWithEmailAndPassword(emailSintetico, password).await()
-            }.getOrElse { error ->
-                if (error is FirebaseAuthInvalidUserException || error is FirebaseAuthInvalidCredentialsException) {
-                    runCatching {
-                        val createRes = auth.createUserWithEmailAndPassword(emailSintetico, password).await()
-                        val uid = createRes.user?.uid
-                        if (uid != null) {
-                            val rolAdmin = if (usernameLimpio == PasswordHasher.INITIAL_ADMIN_USERNAME) "ADMIN" else (usuarioLocal?.rol ?: "MIEMBRO")
-                            val nombreVis = if (usernameLimpio == PasswordHasher.INITIAL_ADMIN_USERNAME) "Yandry" else usuarioLocal?.nombreVisible
-                            val userDoc = mapOf(
-                                "username" to usernameLimpio,
-                                "rol" to rolAdmin,
-                                "fechaAlta" to FieldValue.serverTimestamp(),
-                                "activo" to true,
-                                "nombreVisible" to (nombreVis ?: usernameLimpio)
-                            )
-                            db.collection(Constantes.COLECCION_USUARIOS).document(uid).set(userDoc).await()
-                            val perfilDoc = mapOf(
-                                "username" to usernameLimpio,
-                                "rol" to rolAdmin,
-                                "nombreVisible" to (nombreVis ?: usernameLimpio)
-                            )
-                            db.collection(Constantes.COLECCION_PERFILES_PUBLICOS).document(uid).set(perfilDoc).await()
-                        }
-                        createRes
-                    }.getOrNull()
-                } else {
-                    null
+        val emailSintetico = Constantes.construirEmailSintetico(usernameLimpio)
+        val signInRes = supabase.signInWithPassword(emailSintetico, password)
+        if (signInRes.isFailure) {
+            val err = signInRes.exceptionOrNull()
+            return when (err) {
+                is CancellationException -> throw err
+                is DeptBoardException.CredencialesInvalidas -> {
+                    if (usuarioLocal == null || usuarioLocal.esCuentaRemota) {
+                        Result.failure(Exception("Usuario o contraseña incorrectos"))
+                    } else {
+                        null
+                    }
                 }
-            } ?: return null
+                is IOException,
+                is DeptBoardException.ServidorNoConfigurado -> null
+                is DeptBoardException.ErrorRemoto -> {
+                    if (err.statusCode >= 500) null else Result.failure(err)
+                }
+                else -> null
+            }
+        }
 
-            val uid = authRes.user?.uid
-                ?: return Result.failure(Exception("Usuario o contraseña incorrectos"))
+        val session = signInRes.getOrThrow()
+        val remoteUid = session.userId
+        if (remoteUid.isBlank()) {
+            return Result.failure(Exception("Usuario o contraseña incorrectos"))
+        }
 
-            val usuarioRemoto = runCatching {
-                val snap = db.collection(Constantes.COLECCION_USUARIOS).document(uid).get().await()
-                snap.toObject(
-                    UsuarioDto::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )?.toDomain()
-            }.getOrNull() ?: usuarioLocal?.toDomain()
+        var usuarioRemoto = runCatching {
+            supabase.selectSingleOrNull<SupabaseUsuarioDto>(
+                table = Constantes.TABLA_USUARIOS,
+                query = "select=*&uid=eq.${supabase.encodeQuery(remoteUid)}"
+            )?.toDomain()
+        }.getOrNull()
 
-            if (usuarioRemoto == null || !usuarioRemoto.activo) {
+        if (usuarioRemoto == null && usernameLimpio == PasswordHasher.INITIAL_ADMIN_USERNAME) {
+            usuarioRemoto = runCatching {
+                crearPerfilBootstrapEnSupabase(
+                    usernameLimpio = usernameLimpio,
+                    nombreVisible = usuarioLocal?.nombreVisible ?: PasswordHasher.INITIAL_ADMIN_NOMBRE_VISIBLE
+                )
+            }.getOrNull()
+        }
+
+        val resuelto = usuarioRemoto ?: usuarioLocal?.toDomain()
+            ?: return Result.failure(
+                DeptBoardException.SinPermiso("La cuenta en el servidor no tiene perfil registrado.")
+            )
+
+        if (!resuelto.activo) {
+            cerrarSesion()
+            return Result.failure(DeptBoardException.CuentaDesactivada())
+        }
+
+        val localUid = usuarioLocal?.uid ?: remoteUid
+        val (salt, hash) = PasswordHasher.generarHash(password)
+        val ahora = System.currentTimeMillis()
+        val entity = resuelto.toEntity(
+            passwordSalt = salt,
+            passwordHash = hash,
+            esCuentaRemota = true,
+            remoteUid = remoteUid,
+            codigoInvitacionUsado = usuarioLocal?.codigoInvitacionUsado,
+            syncStatus = SyncStatus.SINCRONIZADO,
+            updatedAtMillis = ahora
+        ).copy(uid = localUid)
+
+        localDb.withTransaction {
+            usuarioDao.upsert(entity)
+            perfilPublicoDao.upsert(entity.toPerfilPublicoEntity())
+        }
+        guardarSesionLocal(localUid)
+        syncManager.reactivarPendientesTrasVinculacion(localUid)
+        syncManager.programarSincronizacion()
+        realtimeSync.notificarCambioLocal("*")
+        return Result.success(entity.toDomain())
+    }
+
+    override suspend fun vincularCuentaRemota(password: String): Result<Usuario> {
+        return try {
+            seeder.asegurarDatosIniciales()
+            if (!supabase.config.estaConfigurado) {
+                return Result.failure(DeptBoardException.ServidorNoConfigurado())
+            }
+            if (!networkMonitor.estaConectadoAhora()) {
+                return Result.failure(
+                    IllegalStateException("Necesitas conexión a internet para vincular la cuenta con Supabase.")
+                )
+            }
+
+            val localUid = sesionLocalDao.obtenerUid()
+                ?: return Result.failure(DeptBoardException.SinPermiso("No hay ninguna sesión activa."))
+            val localUser = usuarioDao.obtenerPorUid(localUid)
+                ?: return Result.failure(DeptBoardException.SinPermiso("Usuario local no encontrado."))
+
+            if (!PasswordHasher.verificar(password, localUser.passwordSalt, localUser.passwordHash)) {
+                return Result.failure(IllegalArgumentException("La contraseña actual no es correcta."))
+            }
+
+            val emailSintetico = Constantes.construirEmailSintetico(localUser.username)
+            val loginRes = supabase.signInWithPassword(emailSintetico, password)
+            val session = if (loginRes.isSuccess) {
+                loginRes.getOrThrow()
+            } else {
+                val err = loginRes.exceptionOrNull()
+                if (err is DeptBoardException.CredencialesInvalidas) {
+                    crearCuentaSupabaseAlVincular(localUser, emailSintetico, password)
+                } else {
+                    throw (err ?: IllegalStateException("No se pudo iniciar sesión en Supabase."))
+                }
+            }
+
+            val remoteUid = session.userId
+            if (remoteUid.isBlank()) {
+                return Result.failure(IllegalStateException("No se pudo obtener el identificador de Supabase."))
+            }
+
+            var remoto = supabase.selectSingleOrNull<SupabaseUsuarioDto>(
+                table = Constantes.TABLA_USUARIOS,
+                query = "select=*&uid=eq.${supabase.encodeQuery(remoteUid)}"
+            )?.toDomain()
+
+            if (remoto == null) {
+                remoto = when {
+                    localUser.username == PasswordHasher.INITIAL_ADMIN_USERNAME -> {
+                        crearPerfilBootstrapEnSupabase(
+                            usernameLimpio = localUser.username,
+                            nombreVisible = localUser.nombreVisible ?: PasswordHasher.INITIAL_ADMIN_NOMBRE_VISIBLE
+                        )
+                    }
+                    !localUser.codigoInvitacionUsado.isNullOrBlank() -> {
+                        supabase.rpc<ReclamarInvitacionParams, SupabaseUsuarioDto>(
+                            functionName = Constantes.RPC_RECLAMAR_INVITACION,
+                            params = ReclamarInvitacionParams(
+                                codigo = localUser.codigoInvitacionUsado,
+                                username = localUser.username
+                            )
+                        ).toDomain()
+                    }
+                    else -> null
+                }
+            }
+
+            if (remoto == null) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Esta cuenta local no tiene perfil ni código de invitación válido para crearse en Supabase."
+                    )
+                )
+            }
+            if (!remoto.activo) {
                 cerrarSesion()
                 return Result.failure(DeptBoardException.CuentaDesactivada())
             }
 
-            val (salt, hash) = PasswordHasher.generarHash(password)
-            val entity = usuarioRemoto.toEntity(
-                passwordSalt = salt,
-                passwordHash = hash,
-                esCuentaFirebase = true
+            val ahora = System.currentTimeMillis()
+            val actualizado = localUser.copy(
+                rol = remoto.rol.name,
+                activo = remoto.activo,
+                nombreVisible = localUser.nombreVisible ?: remoto.nombreVisible,
+                fotoUrl = localUser.fotoUrl ?: remoto.fotoUrl,
+                esCuentaRemota = true,
+                remoteUid = remoteUid,
+                syncStatus = SyncStatus.SINCRONIZADO.name,
+                updatedAtMillis = ahora
             )
-            usuarioDao.upsert(entity)
-            perfilPublicoDao.upsert(entity.toPerfilPublicoEntity())
-            guardarSesionLocal(usuarioRemoto.uid)
-            Result.success(usuarioRemoto)
+
+            localDb.withTransaction {
+                usuarioDao.upsert(actualizado)
+                perfilPublicoDao.upsert(actualizado.toPerfilPublicoEntity())
+                if (remoteUid != localUid) {
+                    perfilPublicoDao.upsert(
+                        actualizado.toPerfilPublicoEntity().copy(uid = remoteUid)
+                    )
+                }
+            }
+
+            syncManager.reactivarPendientesTrasVinculacion(localUid)
+            syncManager.sincronizarAhora()
+            realtimeSync.notificarCambioLocal("*")
+            Result.success(actualizado.toDomain())
         } catch (e: CancellationException) {
             throw e
-        } catch (_: FirebaseAuthInvalidCredentialsException) {
-            null
-        } catch (_: FirebaseAuthInvalidUserException) {
-            null
-        } catch (_: FirebaseAuthException) {
-            null
-        } catch (_: FirebaseNetworkException) {
-            null
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, Constantes.COLECCION_USUARIOS, auth)
-            null
+            logSupabaseError(e, OperationType.AUTH, Constantes.TABLA_USUARIOS, supabase.currentUserId)
+            Result.failure(e)
         }
+    }
+
+    private suspend fun crearCuentaSupabaseAlVincular(
+        localUser: UsuarioEntity,
+        emailSintetico: String,
+        password: String
+    ) = when {
+        localUser.username == PasswordHasher.INITIAL_ADMIN_USERNAME ||
+            !localUser.codigoInvitacionUsado.isNullOrBlank() -> {
+            val signUpRes = supabase.signUp(emailSintetico, password)
+            if (signUpRes.isFailure) {
+                val err = signUpRes.exceptionOrNull()
+                if (err is DeptBoardException.UsernameOcupado) {
+                    throw IllegalStateException(
+                        "La cuenta ya existe en Supabase con otra contraseña. Inicia sesión con esa clave."
+                    )
+                }
+                throw (err ?: IllegalStateException("No se pudo crear la cuenta en Supabase."))
+            }
+            val session = signUpRes.getOrThrow()
+            try {
+                if (localUser.username == PasswordHasher.INITIAL_ADMIN_USERNAME) {
+                    crearPerfilBootstrapEnSupabase(
+                        usernameLimpio = localUser.username,
+                        nombreVisible = localUser.nombreVisible ?: PasswordHasher.INITIAL_ADMIN_NOMBRE_VISIBLE
+                    )
+                } else {
+                    supabase.rpc<ReclamarInvitacionParams, SupabaseUsuarioDto>(
+                        functionName = Constantes.RPC_RECLAMAR_INVITACION,
+                        params = ReclamarInvitacionParams(
+                            codigo = localUser.codigoInvitacionUsado.orEmpty(),
+                            username = localUser.username
+                        )
+                    )
+                }
+                session
+            } catch (e: Exception) {
+                withContext(NonCancellable) {
+                    runCatching { supabase.signOut() }
+                }
+                throw e
+            }
+        }
+        else -> throw IllegalStateException(
+            "Cuenta creada solo localmente sin código de invitación asociado para sincronizar."
+        )
+    }
+
+    private suspend fun crearPerfilBootstrapEnSupabase(
+        usernameLimpio: String,
+        nombreVisible: String
+    ): Usuario {
+        return supabase.rpc<BootstrapAdminParams, SupabaseUsuarioDto>(
+            functionName = Constantes.RPC_BOOTSTRAP_ADMIN,
+            params = BootstrapAdminParams(
+                username = usernameLimpio,
+                nombreVisible = nombreVisible
+            )
+        ).toDomain()
     }
 
     override suspend fun registrarConInvitacion(
@@ -206,17 +390,14 @@ class AuthRepositoryImpl @Inject constructor(
                 return Result.failure(DeptBoardException.UsernameOcupado())
             }
 
-            val invLocal = invitacionDao.obtenerPorCodigo(codigoLimpio)
-
-            // Si estamos online y la invitación no es exclusivamente local, intentar registro en Firebase
-            if (networkMonitor.estaConectadoAhora() && invLocal == null) {
-                val remoto = intentarRegistroFirebase(usernameLimpio, password, codigoLimpio)
+            if (networkMonitor.estaConectadoAhora() && supabase.config.estaConfigurado) {
+                val remoto = intentarRegistroSupabase(usernameLimpio, password, codigoLimpio)
                 if (remoto != null) {
                     return remoto
                 }
             }
 
-            // Registro atómico en Room (funciona sin conexión e invitaciones generadas localmente)
+            // Registro atómico local en Room cuando no hay red o la invitación solo existe en local
             val usuarioCreado = localDb.withTransaction {
                 if (usuarioDao.obtenerPorUsername(usernameLimpio) != null) {
                     throw DeptBoardException.UsernameOcupado()
@@ -238,15 +419,19 @@ class AuthRepositoryImpl @Inject constructor(
                     activo = true,
                     nombreVisible = null,
                     fotoUrl = null,
-                    fcmToken = null,
+                    pushToken = null,
                     passwordSalt = salt,
                     passwordHash = hash,
-                    esCuentaFirebase = false
+                    esCuentaRemota = false,
+                    remoteUid = null,
+                    codigoInvitacionUsado = codigoLimpio,
+                    syncStatus = SyncStatus.ESPERANDO_AUTH.name,
+                    updatedAtMillis = ahora
                 )
 
                 usuarioDao.upsert(entity)
                 perfilPublicoDao.upsert(entity.toPerfilPublicoEntity())
-                invitacionDao.marcarUsada(codigoLimpio)
+                invitacionDao.marcarUsada(codigoLimpio, ahora)
                 sesionLocalDao.guardarSesion(SesionLocalEntity(uid = nuevoUid))
                 uidCache = nuevoUid
                 entity.toDomain()
@@ -256,140 +441,133 @@ class AuthRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, Constantes.COLECCION_USUARIOS, auth)
+            logSupabaseError(e, OperationType.CREATE, Constantes.TABLA_USUARIOS, supabase.currentUserId)
             Result.failure(e)
         }
     }
 
-    private suspend fun intentarRegistroFirebase(
+    private suspend fun intentarRegistroSupabase(
         usernameLimpio: String,
         password: String,
         codigoLimpio: String
     ): Result<Usuario>? {
+        val emailSintetico = Constantes.construirEmailSintetico(usernameLimpio)
+        val signUpRes = supabase.signUp(emailSintetico, password)
+        if (signUpRes.isFailure) {
+            val err = signUpRes.exceptionOrNull()
+            return when (err) {
+                is CancellationException -> throw err
+                is DeptBoardException.UsernameOcupado -> Result.failure(err)
+                is IOException,
+                is DeptBoardException.ServidorNoConfigurado -> null
+                is DeptBoardException.ErrorRemoto -> {
+                    if (err.statusCode >= 500) null else Result.failure(err)
+                }
+                else -> Result.failure(err ?: IllegalStateException("No se pudo crear la cuenta."))
+            }
+        }
+
+        val session = signUpRes.getOrThrow()
+        val remoteUid = session.userId
+        if (remoteUid.isBlank()) {
+            withContext(NonCancellable) { supabase.signOut() }
+            return Result.failure(Exception("No se pudo crear la cuenta."))
+        }
+
         return try {
-            val invRef = db.collection(Constantes.COLECCION_INVITACIONES).document(codigoLimpio)
-            val invSnap = invRef.get().await()
-            val invDto = invSnap.toObject(
-                InvitacionDto::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            val usuario = supabase.rpc<ReclamarInvitacionParams, SupabaseUsuarioDto>(
+                functionName = Constantes.RPC_RECLAMAR_INVITACION,
+                params = ReclamarInvitacionParams(
+                    codigo = codigoLimpio,
+                    username = usernameLimpio
+                )
+            ).toDomain()
+
+            val ahora = System.currentTimeMillis()
+            val (salt, hash) = PasswordHasher.generarHash(password)
+            val entity = usuario.toEntity(
+                passwordSalt = salt,
+                passwordHash = hash,
+                esCuentaRemota = true,
+                remoteUid = remoteUid,
+                codigoInvitacionUsado = codigoLimpio,
+                syncStatus = SyncStatus.SINCRONIZADO,
+                updatedAtMillis = ahora
             )
-            if (invDto == null || !invSnap.exists()) {
-                return null
-            }
-            if (invDto.usada) {
-                return Result.failure(
-                    DeptBoardException.InvitacionInvalida("Este código de invitación ya fue utilizado.")
-                )
-            }
-
-            val emailSintetico = Constantes.construirEmailSintetico(usernameLimpio)
-            val authResult = auth.createUserWithEmailAndPassword(emailSintetico, password).await()
-            val firebaseUser = authResult.user
-                ?: return Result.failure(Exception("No se pudo crear la cuenta."))
-            val uid = firebaseUser.uid
-
-            try {
-                val rolAsignado = db.runTransaction { transaction ->
-                    val snapTx = transaction.get(invRef)
-                    val dtoTx = snapTx.toObject(InvitacionDto::class.java)
-                        ?: throw DeptBoardException.InvitacionInvalida("Código de invitación no encontrado.")
-                    if (dtoTx.usada) {
-                        throw DeptBoardException.InvitacionInvalida("El código ya fue usado por otro usuario.")
-                    }
-
-                    val rolStr = RolUsuario.fromString(dtoTx.rolAsignado).name
-                    val usuarioRef = db.collection(Constantes.COLECCION_USUARIOS).document(uid)
-                    val perfilRef = db.collection(Constantes.COLECCION_PERFILES_PUBLICOS).document(uid)
-                    val registroRef = db.collection(Constantes.COLECCION_REGISTROS).document(uid)
-
-                    transaction.set(
-                        usuarioRef,
-                        mapOf(
-                            "username" to usernameLimpio,
-                            "rol" to rolStr,
-                            "fechaAlta" to FieldValue.serverTimestamp(),
-                            "activo" to true
-                        )
-                    )
-                    transaction.set(
-                        perfilRef,
-                        mapOf("username" to usernameLimpio, "rol" to rolStr)
-                    )
-                    transaction.set(registroRef, mapOf("codigo" to codigoLimpio))
-                    transaction.update(invRef, mapOf("usada" to true))
-                    RolUsuario.fromString(rolStr)
-                }.await()
-
-                val ahora = System.currentTimeMillis()
-                val usuario = Usuario(
-                    uid = uid,
-                    username = usernameLimpio,
-                    rol = rolAsignado,
-                    fechaAltaMillis = ahora,
-                    activo = true
-                )
-                val (salt, hash) = PasswordHasher.generarHash(password)
-                val entity = usuario.toEntity(
-                    passwordSalt = salt,
-                    passwordHash = hash,
-                    esCuentaFirebase = true
-                )
+            localDb.withTransaction {
                 usuarioDao.upsert(entity)
                 perfilPublicoDao.upsert(entity.toPerfilPublicoEntity())
-                guardarSesionLocal(uid)
-                Result.success(usuario)
-            } catch (txError: Exception) {
-                withContext(NonCancellable) {
-                    runCatching { firebaseUser.delete().await() }
-                    runCatching { auth.signOut() }
+                invitacionDao.marcarUsada(codigoLimpio, ahora)
+            }
+            guardarSesionLocal(remoteUid)
+            syncManager.programarSincronizacion()
+            realtimeSync.notificarCambioLocal("*")
+            Result.success(entity.toDomain())
+        } catch (txError: CancellationException) {
+            throw txError
+        } catch (txError: Exception) {
+            withContext(NonCancellable) {
+                runCatching { supabase.signOut() }
+            }
+            if (txError is DeptBoardException.InvitacionInvalida) {
+                val invLocal = invitacionDao.obtenerPorCodigo(codigoLimpio)
+                if (invLocal != null && !invLocal.usada && invLocal.syncStatus != SyncStatus.SINCRONIZADO.name) {
+                    return null
                 }
-                throw txError
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: FirebaseAuthException) {
-            if (e.errorCode == "ERROR_OPERATION_NOT_ALLOWED" || e.errorCode == "ERROR_NETWORK_REQUEST_FAILED") {
-                null
-            } else {
-                Result.failure(e)
+            if (txError is IOException || (txError is DeptBoardException.ErrorRemoto && txError.statusCode >= 500)) {
+                return null
             }
-        } catch (_: FirebaseNetworkException) {
-            null
+            Result.failure(txError)
         }
     }
 
     override suspend fun verificarUsuarioActivo(): Result<Usuario?> {
         return try {
             seeder.asegurarDatosIniciales()
-            val uid = sesionLocalDao.obtenerUid() ?: auth.currentUser?.uid
-            if (uid.isNullOrBlank()) {
+            supabase.sessionStore.awaitLoaded()
+            val remoteUid = supabase.currentUserId
+            val localUid = sesionLocalDao.obtenerUid()
+                ?: remoteUid?.let { usuarioDao.obtenerPorRemoteUid(it)?.uid ?: it }
+
+            if (localUid.isNullOrBlank()) {
                 uidCache = null
                 return Result.success(null)
             }
 
-            guardarSesionLocal(uid)
+            guardarSesionLocal(localUid)
 
-            if (auth.currentUser?.uid == uid && networkMonitor.estaConectadoAhora()) {
+            val existente = usuarioDao.obtenerPorUid(localUid)
+            val targetRemoteUid = existente?.remoteUid ?: remoteUid
+            if (remoteUid != null &&
+                targetRemoteUid == remoteUid &&
+                networkMonitor.estaConectadoAhora() &&
+                supabase.config.estaConfigurado
+            ) {
                 runCatching {
-                    val snap = db.collection(Constantes.COLECCION_USUARIOS).document(uid).get().await()
-                    val remoto = snap.toObject(
-                        UsuarioDto::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    val remoto = supabase.selectSingleOrNull<SupabaseUsuarioDto>(
+                        table = Constantes.TABLA_USUARIOS,
+                        query = "select=*&uid=eq.${supabase.encodeQuery(remoteUid)}"
                     )?.toDomain()
                     if (remoto != null) {
-                        val existente = usuarioDao.obtenerPorUid(uid)
                         val entity = remoto.toEntity(
                             passwordSalt = existente?.passwordSalt,
                             passwordHash = existente?.passwordHash,
-                            esCuentaFirebase = true
-                        )
-                        usuarioDao.upsert(entity)
-                        perfilPublicoDao.upsert(entity.toPerfilPublicoEntity())
+                            esCuentaRemota = true,
+                            remoteUid = remoteUid,
+                            codigoInvitacionUsado = existente?.codigoInvitacionUsado,
+                            syncStatus = SyncStatus.SINCRONIZADO
+                        ).copy(uid = localUid)
+                        localDb.withTransaction {
+                            usuarioDao.upsert(entity)
+                            perfilPublicoDao.upsert(entity.toPerfilPublicoEntity())
+                        }
                     }
                 }
+                syncManager.programarSincronizacion()
             }
 
-            val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain()
+            val usuario = usuarioDao.obtenerPorUid(localUid)?.toDomain()
             if (usuario == null || !usuario.activo) {
                 cerrarSesion()
                 return Result.failure(DeptBoardException.CuentaDesactivada())
@@ -398,7 +576,7 @@ class AuthRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, Constantes.COLECCION_USUARIOS, auth)
+            logSupabaseError(e, OperationType.GET, Constantes.TABLA_USUARIOS, supabase.currentUserId)
             Result.failure(e)
         }
     }
@@ -409,13 +587,23 @@ class AuthRepositoryImpl @Inject constructor(
                 ?: return Result.failure(DeptBoardException.SinPermiso("Sesión no iniciada."))
             val local = usuarioDao.obtenerPorUid(uid)
 
-            val fbUser = auth.currentUser
-            if (fbUser != null && fbUser.uid == uid && networkMonitor.estaConectadoAhora()) {
-                val email = fbUser.email
+            val remoteUid = supabase.currentUserId
+            val coincideRemoto = remoteUid != null && (remoteUid == uid || remoteUid == local?.remoteUid)
+            if (coincideRemoto && networkMonitor.estaConectadoAhora() && supabase.config.estaConfigurado) {
+                val username = local?.username
+                    ?: supabase.currentUserEmail?.substringBefore("@")
                     ?: return Result.failure(IllegalStateException("Cuenta sin identificador de acceso."))
-                val credential = EmailAuthProvider.getCredential(email, passwordActual)
-                fbUser.reauthenticate(credential).await()
-                fbUser.updatePassword(passwordNueva).await()
+                val email = Constantes.construirEmailSintetico(username)
+                val reauth = supabase.signInWithPassword(email, passwordActual)
+                if (reauth.isFailure) {
+                    val err = reauth.exceptionOrNull()
+                    return if (err is DeptBoardException.CredencialesInvalidas) {
+                        Result.failure(Exception("La contraseña actual no es correcta."))
+                    } else {
+                        Result.failure(err ?: Exception("No se pudo verificar la contraseña actual."))
+                    }
+                }
+                supabase.updatePassword(passwordNueva).getOrThrow()
             } else {
                 if (local == null ||
                     !PasswordHasher.verificar(passwordActual, local.passwordSalt, local.passwordHash)
@@ -429,8 +617,6 @@ class AuthRepositoryImpl @Inject constructor(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: FirebaseAuthInvalidCredentialsException) {
-            Result.failure(Exception("La contraseña actual no es correcta."))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -440,9 +626,7 @@ class AuthRepositoryImpl @Inject constructor(
         withContext(NonCancellable) {
             uidCache = null
             runCatching { sesionLocalDao.limpiarSesion() }
-            runCatching { messaging.unsubscribeFromTopic(Constantes.TOPICO_PUBLICACIONES_OFICIALES).await() }
-            runCatching { messaging.unsubscribeFromTopic(Constantes.TOPICO_CHAT_GENERAL).await() }
-            runCatching { auth.signOut() }
+            runCatching { supabase.signOut() }
         }
     }
 

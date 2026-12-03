@@ -1,93 +1,86 @@
 # DeptBoard
 
-Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Hilt + Firebase**) para la comunicación interna de un departamento con dos espacios separados: **Muro Oficial** y **Chat departamental**, registro cerrado por invitación y autenticación por **nombre de usuario**.
+Aplicación Android nativa (**Kotlin + Jetpack Compose + Material 3 + Hilt + Room + Supabase Autohospedado**) para la comunicación interna de un departamento con **Muro Oficial**, **Chats estilo WhatsApp**, **Estados / Historias (24h)**, **Comunidades**, registro cerrado por invitación QR y autenticación por **nombre de usuario**.
 
 ---
 
-## 1. Requisitos previos y configuración en Firebase
+## 1. Despliegue de Supabase Autohospedado
 
-1. **Crear proyecto en Firebase Console**:
-   - Accede a [Firebase Console](https://console.firebase.google.com/) y crea un proyecto (o utiliza el proyecto ya provisionado en `app/google-services.json`).
-   - Registra la app Android con el `applicationId` definido en `app/build.gradle.kts` (`com.aistudio.deptboard.kxmzpq`) y añade las huellas SHA-1 / SHA-256 del keystore de depuración y producción.
-   - Descarga `google-services.json` y colócalo en `app/google-services.json` (nunca lo subas a repositorios públicos si contiene claves privadas).
+La arquitectura remota sustituye Firebase por una instancia de **Supabase Autohospedado** (PostgreSQL + GoTrue + PostgREST + Realtime + Storage + Kong), accesible en redes locales, VPS o intranet sin depender de servicios bloqueados regionalmente.
 
-2. **Habilitar productos necesarios en Firebase Console**:
-   - **Authentication → Sign-in method**: habilita **Correo electrónico/contraseña (Email/Password)** manualmente desde la consola de Firebase. *(El proveedor Google Sign-In no se utiliza en el flujo por username).*
-   - **Cloud Firestore**: crea la base de datos y verifica que el ID coincida con `app/src/main/res/values/firebase_applet_config.xml` (`firestore_database_id`). Si usas la base estándar `(default)`, deja `firestore_database_id` vacío o con `(default)` según tu entorno.
-   - **Firebase Storage**: habilita Storage en Firebase Console para almacenar fotos/documentos del muro, imágenes del chat y avatares opcionales.
-   - **Firebase Cloud Messaging (FCM)**: activado automáticamente con `google-services.json`. La app suscribe a los usuarios activos a los tópicos:
-     - `publicaciones_oficiales`
-     - `chat_general`
+### 1.1 Configuración requerida en el servidor Supabase
 
----
-
-## 2. Índices de Firestore (`firestore.indexes.json`)
-
-Despliega o crea estos índices compuestos en Firestore:
-- Colección `publicaciones`: `categoria` (`ASCENDING`) + `fecha` (`DESCENDING`)
-- Colección `publicaciones`: `destacada` (`DESCENDING`) + `fecha` (`DESCENDING`)
-- Colección `comentarios`: `publicacionId` (`ASCENDING`) + `fecha` (`ASCENDING`)
-
-Con Firebase CLI:
-```bash
-firebase deploy --only firestore:indexes
-```
+1. **Despliega Supabase vía Docker Compose / Coolify / VPS** (Kong escuchando en HTTPS o en HTTP de red local/intranet).
+2. **Configura GoTrue (Auth) sin confirmación por correo**, ya que los usuarios utilizan correos sintéticos internos (`{username}@deptboard.local`):
+   ```env
+   GOTRUE_MAILER_AUTOCONFIRM=true
+   GOTRUE_DISABLE_SIGNUP=false
+   ```
+3. **Ejecuta el script SQL del proyecto** en el **SQL Editor** de Supabase Studio o mediante `psql`:
+   ```bash
+   psql "$DATABASE_URL" -f supabase/schema.sql
+   ```
+   El archivo [`supabase/schema.sql`](supabase/schema.sql) crea de forma idempotente:
+   - Tablas `usuarios`, `perfiles_publicos`, `invitaciones`, `publicaciones`, `comentarios`, `chats`, `mensajes_chat`, `historias` y `comunidades`.
+   - Triggers automáticos (`trg_sync_perfil_publico` y `trg_actualizar_ultimo_mensaje_chat`).
+   - Funciones RPC atómicas `SECURITY DEFINER`: `reclamar_invitacion`, `bootstrap_admin_inicial`, `registrar_vista_historia` y `agregar_grupo_comunidad`.
+   - Políticas **Row Level Security (RLS)** para todas las tablas.
+   - Publicación en `supabase_realtime` para todas las tablas sincronizadas.
+   - Bucket público de Storage `deptboard` (límite 20 MB) con políticas RLS de escritura/borrado.
 
 ---
 
-## 3. Reglas de seguridad (`firestore.rules` y `storage.rules`)
+## 2. Configuración de credenciales en AI Studio Secrets
 
-Despliega las reglas incluidas en la raíz del proyecto:
-```bash
-firebase deploy --only firestore:rules
-firebase deploy --only storage
-```
+La app lee `SUPABASE_URL` y `SUPABASE_ANON_KEY` en tiempo de compilación mediante **Secrets Gradle Plugin → `BuildConfig`** (plantilla en `.env.example`).
+
+1. Abre el panel **Secrets** de Google AI Studio (o define `.env` local basado en `.env.example`, sin subir `.env` al repositorio).
+2. Define las dos variables:
+   - `SUPABASE_URL`: URL base de tu servidor Kong/Supabase (ejemplo: `https://supabase.mi-empresa.cu` o `http://192.168.1.50:8000`).
+   - `SUPABASE_ANON_KEY`: clave pública `anon` JWT generada para tu instancia Supabase.
+3. **Uso en red local / HTTP sin TLS**: `app/src/main/res/xml/network_security_config.xml` autoriza tráfico HTTP en claro para el desarrollo y despliegue en intranet LAN (`usesCleartextTraffic` controlado por configuración de seguridad de red). Para producción abierta se recomienda HTTPS con certificado válido.
+4. **Advertencia de seguridad**: `SUPABASE_ANON_KEY` se compila dentro del APK y puede extraerse mediante descompilación. Toda la protección de roles, usuarios activos, invitaciones y escritura recae obligatoriamente en las políticas **RLS** de PostgreSQL definidas en `supabase/schema.sql`.
 
 ---
 
-## 4. Primer usuario ADMIN (`Yandry`) y persistencia local sin conexión
+## 3. Primer usuario ADMIN (`Yandry`) y arquitectura Offline-First
 
-La aplicación incluye persistencia local completa mediante **Room (`deptboard.db`)**, almacenamiento interno privado de archivos (`filesDir/deptboard_media/`) y caché persistente en disco de Firestore:
+La aplicación funciona de manera íntegra **sin conexión** mediante **Room (`deptboard.db`)** y almacenamiento local privado (`filesDir/deptboard_media/`):
 
 - **Primer administrador preconfigurado en local**:
-  - **Usuario**: `yandry` *(la pantalla de acceso acepta `Yandry` o `yandry`)*
+  - **Usuario**: `yandry` *(el login normaliza mayúsculas y espacios, aceptando `Yandry` o `yandry`)*
   - **Rol**: `ADMIN` (`nombreVisible`: `"Yandry"`)
-  - **Seguridad**: la contraseña inicial configurada se almacena únicamente como hash **PBKDF2-HMAC-SHA256** con salt aleatorio (sin texto plano en el código ni en SQLite) y puede cambiarse desde **Perfil → Cambiar contraseña**.
-- **Uso sin conexión**: publicaciones, comentarios, chats, mensajes, perfil e invitaciones cerradas se guardan en SQLite local y se conservan entre reinicios sin red.
-- **Sincronización opcional con Firebase Console**: si deseas sincronizar la cuenta inicial con Firebase Cloud, crea también `yandry@deptboard.local` en **Authentication → Users** junto con `usuarios/{UID}` y `perfiles_publicos/{UID}` con `rol: "ADMIN"` y `activo: true`.
+  - **Seguridad**: la contraseña inicial se almacena únicamente como hash **PBKDF2-HMAC-SHA256** con salt aleatorio (`PasswordHasher`) y puede cambiarse en **Perfil → Cambiar contraseña**.
+- **Cola Outbox + WorkManager (`SyncManager` / `SyncWorker`)**:
+  - Cada creación, edición o borrado se guarda primero en SQLite dentro de una transacción atómica junto con `sync_operations` y `pending_uploads`.
+  - Cuando vuelve la conexión y existe sesión Supabase activa, `SyncWorker` (`NetworkType.CONNECTED`, backoff exponencial) sube primero los archivos al bucket `deptboard` y después envía las operaciones en orden de dependencia.
+- **Vinculación inicial con Supabase Autohospedado**:
+  1. Inicia sesión con la cuenta local `yandry`.
+  2. Abre **Perfil → Sincronización y nube → Vincular cuenta con Supabase** (o pulsa **Vincular** en el banner superior) e introduce tu contraseña actual.
+  3. La app autentica o crea el usuario en GoTrue, ejecuta la RPC `bootstrap_admin_inicial` (crea el registro en `usuarios`, el chat `general` y la comunidad `deptboard_general`), pasa las operaciones en estado `ESPERANDO_AUTH` a `PENDIENTE` y sincroniza todo hacia PostgreSQL/Storage.
+  4. En **Diagnóstico Supabase** puedes comprobar la URL configurada, estado de credenciales, UID remoto, estado Realtime/WebSocket y reintentar errores de sincronización.
 
 ---
 
-## 5. Cómo generar invitaciones y gestionar cuentas (Códigos QR sin caducidad)
+## 4. Invitaciones QR sin expiración y gestión de cuentas
 
-1. Inicia sesión en la app con la cuenta **ADMIN**.
-2. Abre **Perfil → Abrir Panel de Administración** (o el icono de escudo en la barra superior).
+1. Inicia sesión con la cuenta **ADMIN**.
+2. Abre **Perfil → Panel de Administración** (o el icono de escudo en la barra superior).
 3. En la pestaña **Invitaciones**:
-   - Selecciona el rol asignado (`MIEMBRO`, `EDITOR` o `ADMIN`).
-   - Pulsa **Generar código**. Las invitaciones **no tienen fecha de expiración** y permanecen válidas hasta ser utilizadas.
-   - Cada invitación muestra un botón para **Ver QR** (ideal para escanear en pantalla) o copiar el código (`DEPT-XXXXXX`).
-4. **Registro con QR**: En la pantalla de registro, el usuario puede introducir el código manualmente o pulsar el botón de escaneo/carga de QR para leer la invitación de forma instantánea.
-5. **Recuperación de contraseña**: al usar correos sintéticos `@deptboard.local`, Firebase no envía correos de recuperación. Si un usuario olvida su contraseña, el administrador desactiva la cuenta anterior en el Panel Admin y genera una nueva invitación.
+   - Elige el rol (`MIEMBRO`, `EDITOR` o `ADMIN`).
+   - Pulsa **Generar código**. Las invitaciones (`DEPT-XXXXXX`) **no caducan** y permanecen válidas hasta que se utilizan una vez.
+   - Pulsa **Ver QR** para mostrar el código QR en pantalla o compártelo para escanearlo desde otro teléfono.
+4. **Registro cerrado**: En la pantalla de registro, el usuario introduce `username`, contraseña y código (manual o leído desde QR), y la RPC `reclamar_invitacion` valida y consume la invitación atómicamente asignando su rol en PostgreSQL.
+5. **Recuperación de contraseña**: al usar correos sintéticos `@deptboard.local`, GoTrue no envía correos de recuperación. Si un usuario olvida su contraseña, el administrador desactiva su cuenta en el Panel Admin y genera una nueva invitación (o restablece su contraseña desde Supabase Studio → Authentication).
 
 ---
 
-## 6. Notificaciones push automáticas (Cloud Functions recomendadas)
-
-La app registra `usuarios/{uid}.fcmToken` y suscribe al dispositivo a `publicaciones_oficiales` y `chat_general`. Para emitir las notificaciones push sin exponer credenciales en el APK, despliega un trigger en Cloud Functions for Firebase:
-- `onDocumentCreated("publicaciones/{id}")`: si `categoria == "OFICIAL"`, enviar notificación al tópico `publicaciones_oficiales`.
-- `onDocumentCreated("chats/general/mensajes/{msgId}")`: enviar notificación al tópico `chat_general`.
-
----
-
-## 7. Compilación y tests
+## 5. Compilación y tests
 
 ```bash
 # Compilar la aplicación Android
 gradle :app:assembleDebug
 
-# Ejecutar tests unitarios y Robolectric (JUnit + Turbine + MockK)
-gradle :app:testDebugUnitTest
-
-# Ejecutar tests de reglas de Firestore con el emulador local
-FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
+# Ejecutar tests unitarios y Robolectric (JUnit + MockK + Room Migrations + SupabaseClient)
+gradle :app:testDebugUnitTest --console=plain
 ```

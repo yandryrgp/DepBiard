@@ -1,13 +1,37 @@
 package com.example
 
 import android.app.Application
-import com.example.data.remote.DeptBoardMessagingService
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
+import com.example.core.SyncManager
+import com.example.data.remote.DeptBoardNotificationHelper
+import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 
 @HiltAndroidApp
-class DeptBoardApp : Application() {
+class DeptBoardApp : Application(), Configuration.Provider {
+
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var syncManager: Lazy<SyncManager>
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .apply {
+                if (::workerFactory.isInitialized) {
+                    setWorkerFactory(workerFactory)
+                }
+            }
+            .build()
+
     override fun onCreate() {
         super.onCreate()
-        DeptBoardMessagingService.asegurarCanalNotificaciones(this)
+        DeptBoardNotificationHelper.asegurarCanalNotificaciones(this)
+        if (::syncManager.isInitialized) {
+            syncManager.get().iniciarObservacionAutoSync()
+        }
     }
 }

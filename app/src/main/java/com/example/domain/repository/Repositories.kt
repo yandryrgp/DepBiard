@@ -4,7 +4,9 @@ import android.net.Uri
 import com.example.domain.model.CategoriaPublicacion
 import com.example.domain.model.Chat
 import com.example.domain.model.Comentario
+import com.example.domain.model.Comunidad
 import com.example.domain.model.EstadoSubida
+import com.example.domain.model.Historia
 import com.example.domain.model.Invitacion
 import com.example.domain.model.MensajeChat
 import com.example.domain.model.PerfilPublico
@@ -24,6 +26,7 @@ interface AuthRepository {
         codigoInvitacion: String
     ): Result<Usuario>
     suspend fun verificarUsuarioActivo(): Result<Usuario?>
+    suspend fun vincularCuentaRemota(password: String): Result<Usuario>
     suspend fun cambiarPassword(passwordActual: String, passwordNueva: String): Result<Unit>
     suspend fun cerrarSesion()
 }
@@ -32,8 +35,8 @@ interface UsuarioRepository {
     fun observarUsuarioActual(uid: String): Flow<Usuario?>
     fun observarPerfilesPublicos(): Flow<Map<String, PerfilPublico>>
     suspend fun actualizarPerfil(nombreVisible: String?, fotoUrl: String?): Result<Unit>
-    suspend fun sincronizarTokenFcm(uid: String? = null)
-    suspend fun guardarTokenFcm(token: String)
+    suspend fun sincronizarPushToken(uid: String? = null)
+    suspend fun guardarPushToken(token: String)
 }
 
 interface MuroRepository {
@@ -69,6 +72,33 @@ interface ChatRepository {
     suspend fun eliminarMensaje(chatId: String, mensajeId: String): Result<Unit>
 }
 
+interface HistoriaRepository {
+    fun observarHistorias(): Flow<List<Historia>>
+    suspend fun publicarHistoriaTexto(texto: String, colorFondoArgb: Long): Result<String>
+    suspend fun publicarHistoriaImagen(
+        historiaId: String,
+        imagenUrl: String,
+        pieFoto: String = ""
+    ): Result<String>
+    suspend fun marcarHistoriaVista(historiaId: String): Result<Unit>
+    suspend fun eliminarHistoria(historiaId: String): Result<Unit>
+}
+
+interface ComunidadRepository {
+    fun observarComunidades(uid: String): Flow<List<Comunidad>>
+    suspend fun asegurarComunidadDepartamento()
+    suspend fun crearComunidad(
+        nombre: String,
+        descripcion: String,
+        miembrosUids: List<String>
+    ): Result<String>
+    suspend fun agregarGrupoAComunidad(
+        comunidadId: String,
+        nombreGrupo: String,
+        miembrosUids: List<String>
+    ): Result<String>
+}
+
 interface AdminRepository {
     fun observarTodosLosUsuarios(): Flow<List<Usuario>>
     fun observarInvitaciones(): Flow<List<Invitacion>>
@@ -81,5 +111,6 @@ interface AdminRepository {
 interface StorageRepository {
     fun subirArchivoPublicacion(publicacionId: String, uri: Uri, extension: String): Flow<EstadoSubida>
     fun subirImagenChat(chatId: String, mensajeId: String, uri: Uri): Flow<EstadoSubida>
+    fun subirImagenHistoria(historiaId: String, uri: Uri): Flow<EstadoSubida>
     fun subirFotoPerfil(uid: String, uri: Uri): Flow<EstadoSubida>
 }

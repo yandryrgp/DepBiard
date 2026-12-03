@@ -2,10 +2,15 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.FirebaseErrorMapper
 import com.example.core.NetworkMonitor
+import com.example.core.SupabaseDiagnostics
+import com.example.core.SupabaseErrorMapper
+import com.example.core.SyncManager
 import com.example.core.ValidationResult
 import com.example.core.Validators
+import com.example.domain.model.SupabaseConfigStatus
+import com.example.domain.model.SyncDiagnosticEntry
+import com.example.domain.model.SyncStateSummary
 import com.example.domain.model.Usuario
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.UsuarioRepository
@@ -36,11 +41,16 @@ sealed interface EstadoSesionGlobal {
 class SessionViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val usuarioRepository: UsuarioRepository,
+    private val syncManager: SyncManager,
+    private val supabaseDiagnostics: SupabaseDiagnostics,
     networkMonitor: NetworkMonitor
 ) : ViewModel() {
 
     val estaConectado: StateFlow<Boolean> = networkMonitor.isConnected
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val syncSummary: StateFlow<SyncStateSummary> = syncManager.syncSummary
+    val logsDiagnostico: StateFlow<List<SyncDiagnosticEntry>> = syncManager.logsDiagnostico
 
     private val _avisoDesactivacion = MutableStateFlow<String?>(null)
     val avisoDesactivacion: StateFlow<String?> = _avisoDesactivacion.asStateFlow()
@@ -65,6 +75,20 @@ class SessionViewModel @Inject constructor(
                     authRepository.cerrarSesion()
                 }
             }
+        }
+    }
+
+    fun obtenerConfigStatus(): SupabaseConfigStatus = supabaseDiagnostics.obtenerEstadoConfiguracion()
+
+    fun sincronizarAhora() {
+        viewModelScope.launch {
+            syncManager.sincronizarAhora()
+        }
+    }
+
+    fun reintentarFallidos() {
+        viewModelScope.launch {
+            syncManager.reintentarFallidos()
         }
     }
 
@@ -105,7 +129,7 @@ class SplashViewModel @Inject constructor(
                     SplashDestino.IrALogin
                 }
             }.onFailure { error ->
-                _mensajeAviso.value = FirebaseErrorMapper.mapearError(error)
+                _mensajeAviso.value = SupabaseErrorMapper.mapearError(error)
                 _destino.value = SplashDestino.IrALogin
             }
         }
@@ -172,7 +196,7 @@ class LoginViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         cargando = false,
-                        errorGeneral = FirebaseErrorMapper.mapearError(error)
+                        errorGeneral = SupabaseErrorMapper.mapearError(error)
                     )
                 }
             }
@@ -249,7 +273,7 @@ class RegistroViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         cargando = false,
-                        errorGeneral = FirebaseErrorMapper.mapearError(error)
+                        errorGeneral = SupabaseErrorMapper.mapearError(error)
                     )
                 }
             }

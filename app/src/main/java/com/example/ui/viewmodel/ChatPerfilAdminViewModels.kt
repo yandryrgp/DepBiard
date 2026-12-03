@@ -3,7 +3,9 @@ package com.example.ui.viewmodel
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.FirebaseErrorMapper
+import com.example.core.SupabaseDiagnostics
+import com.example.core.SupabaseErrorMapper
+import com.example.core.SyncManager
 import com.example.core.ValidationResult
 import com.example.core.Validators
 import com.example.domain.model.Chat
@@ -13,6 +15,10 @@ import com.example.domain.model.MensajeChat
 import com.example.domain.model.PerfilPublico
 import com.example.domain.model.Publicacion
 import com.example.domain.model.RolUsuario
+import com.example.domain.model.SupabaseConfigStatus
+import com.example.domain.model.SyncDiagnosticEntry
+import com.example.domain.model.SyncStateSummary
+import com.example.domain.model.TipoChat
 import com.example.domain.model.Usuario
 import com.example.domain.repository.AdminRepository
 import com.example.domain.repository.AuthRepository
@@ -22,6 +28,7 @@ import com.example.domain.repository.StorageRepository
 import com.example.domain.repository.UsuarioRepository
 import com.example.domain.usecase.EnviarMensajeChatUseCase
 import com.example.domain.usecase.GenerarInvitacionUseCase
+import com.example.domain.usecase.VincularCuentaRemotaUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +37,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -39,10 +47,20 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 
+enum class FiltroChat {
+    TODOS,
+    GENERAL,
+    EQUIPOS,
+    COMUNIDADES
+}
+
 sealed interface ChatListaUiState {
     data object Cargando : ChatListaUiState
     data object Vacio : ChatListaUiState
-    data class Exito(val chats: List<Chat>) : ChatListaUiState
+    data class Exito(
+        val chats: List<Chat>,
+        val totalSinFiltro: Int = chats.size
+    ) : ChatListaUiState
     data class Error(val mensaje: String) : ChatListaUiState
 }
 
@@ -65,23 +83,61 @@ class ChatViewModel @Inject constructor(
     val perfiles: StateFlow<Map<String, PerfilPublico>> = usuarioRepository.observarPerfilesPublicos()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
+    private val _consultaBusqueda = MutableStateFlow("")
+    val consultaBusqueda: StateFlow<String> = _consultaBusqueda.asStateFlow()
+
+    private val _filtroSeleccionado = MutableStateFlow(FiltroChat.TODOS)
+    val filtroSeleccionado: StateFlow<FiltroChat> = _filtroSeleccionado.asStateFlow()
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    val chatsState: StateFlow<ChatListaUiState> = authRepository.observarUidSesion()
+    private val chatsBaseFlow = authRepository.observarUidSesion()
         .flatMapLatest { uid ->
             if (uid.isNullOrBlank()) {
-                flowOf(ChatListaUiState.Vacio)
+                flowOf(Result.success(emptyList()))
             } else {
                 chatRepository.observarChats(uid)
-                    .map<List<Chat>, ChatListaUiState> { lista ->
-                        if (lista.isEmpty()) ChatListaUiState.Vacio else ChatListaUiState.Exito(lista)
-                    }
+                    .map { Result.success(it) }
                     .catch { error ->
                         if (error is CancellationException && error.cause == null) throw error
-                        emit(ChatListaUiState.Error(FirebaseErrorMapper.mapearError(error)))
+                        emit(Result.failure(error))
                     }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ChatListaUiState.Cargando)
+
+    val chatsState: StateFlow<ChatListaUiState> = combine(
+        chatsBaseFlow,
+        _consultaBusqueda,
+        _filtroSeleccionado
+    ) { resultado, consulta, filtro ->
+        resultado.fold(
+            onFailure = { error ->
+                ChatListaUiState.Error(SupabaseErrorMapper.mapearError(error))
+            },
+            onSuccess = { todos ->
+                if (todos.isEmpty()) {
+                    ChatListaUiState.Vacio
+                } else {
+                    val query = consulta.trim().lowercase()
+                    val filtrados = todos.filter { chat ->
+                        val pasaFiltro = when (filtro) {
+                            FiltroChat.TODOS -> true
+                            FiltroChat.GENERAL -> chat.tipo == TipoChat.GENERAL
+                            FiltroChat.EQUIPOS -> chat.tipo == TipoChat.EQUIPO
+                            FiltroChat.COMUNIDADES -> chat.tipo == TipoChat.COMUNIDAD || !chat.comunidadId.isNullOrBlank()
+                        }
+                        val pasaBusqueda = query.isBlank() ||
+                            chat.nombre.lowercase().contains(query) ||
+                            (chat.ultimoMensajeTexto?.lowercase()?.contains(query) == true)
+                        pasaFiltro && pasaBusqueda
+                    }
+                    ChatListaUiState.Exito(
+                        chats = filtrados,
+                        totalSinFiltro = todos.size
+                    )
+                }
+            }
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ChatListaUiState.Cargando)
 
     private val _chatActivoId = MutableStateFlow<String?>(null)
 
@@ -97,7 +153,7 @@ class ChatViewModel @Inject constructor(
                     }
                     .catch { error ->
                         if (error is CancellationException && error.cause == null) throw error
-                        emit(MensajesUiState.Error(FirebaseErrorMapper.mapearError(error)))
+                        emit(MensajesUiState.Error(SupabaseErrorMapper.mapearError(error)))
                     }
             }
         }
@@ -122,6 +178,14 @@ class ChatViewModel @Inject constructor(
         _chatActivoId.value = chatId
     }
 
+    fun onBusquedaChange(texto: String) {
+        _consultaBusqueda.value = texto
+    }
+
+    fun seleccionarFiltro(filtro: FiltroChat) {
+        _filtroSeleccionado.value = filtro
+    }
+
     fun onTextoMensajeChange(texto: String) {
         _textoMensaje.value = texto
     }
@@ -133,7 +197,7 @@ class ChatViewModel @Inject constructor(
             res.onSuccess {
                 _textoMensaje.value = ""
             }.onFailure { error ->
-                _errorMensaje.value = FirebaseErrorMapper.mapearError(error)
+                _errorMensaje.value = SupabaseErrorMapper.mapearError(error)
             }
         }
     }
@@ -159,7 +223,7 @@ class ChatViewModel @Inject constructor(
             }
             val url = urlSubida ?: return@launch
             chatRepository.enviarMensajeImagen(chatId, mensajeId, url).onFailure { error ->
-                _errorMensaje.value = FirebaseErrorMapper.mapearError(error)
+                _errorMensaje.value = SupabaseErrorMapper.mapearError(error)
             }
         }
     }
@@ -172,14 +236,14 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch {
             chatRepository.crearChatEquipo(nombre, miembrosUids)
                 .onSuccess { onCreado(it) }
-                .onFailure { _errorMensaje.value = FirebaseErrorMapper.mapearError(it) }
+                .onFailure { _errorMensaje.value = SupabaseErrorMapper.mapearError(it) }
         }
     }
 
     fun eliminarMensaje(chatId: String, mensajeId: String) {
         viewModelScope.launch {
             chatRepository.eliminarMensaje(chatId, mensajeId).onFailure { error ->
-                _errorMensaje.value = FirebaseErrorMapper.mapearError(error)
+                _errorMensaje.value = SupabaseErrorMapper.mapearError(error)
             }
         }
     }
@@ -195,18 +259,27 @@ data class PerfilUiState(
     val progresoFoto: Int? = null,
     val mensajeExito: String? = null,
     val mensajeError: String? = null,
-    val cambiandoPassword: Boolean = false
+    val cambiandoPassword: Boolean = false,
+    val vinculandoRemoto: Boolean = false
 )
 
 @HiltViewModel
 class PerfilViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val usuarioRepository: UsuarioRepository,
-    private val storageRepository: StorageRepository
+    private val storageRepository: StorageRepository,
+    private val vincularCuentaRemotaUseCase: VincularCuentaRemotaUseCase,
+    private val syncManager: SyncManager,
+    private val supabaseDiagnostics: SupabaseDiagnostics
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PerfilUiState())
     val uiState: StateFlow<PerfilUiState> = _uiState.asStateFlow()
+
+    val syncSummary: StateFlow<SyncStateSummary> = syncManager.syncSummary
+    val logsDiagnostico: StateFlow<List<SyncDiagnosticEntry>> = syncManager.logsDiagnostico
+
+    fun obtenerConfigStatus(): SupabaseConfigStatus = supabaseDiagnostics.obtenerEstadoConfiguracion()
 
     fun inicializarNombre(nombreActual: String?) {
         if (_uiState.value.nombreVisibleEditado.isEmpty() && !nombreActual.isNullOrEmpty()) {
@@ -235,7 +308,7 @@ class PerfilViewModel @Inject constructor(
                 }
                 .onFailure { error ->
                     _uiState.update {
-                        it.copy(cargandoGuardado = false, mensajeError = FirebaseErrorMapper.mapearError(error))
+                        it.copy(cargandoGuardado = false, mensajeError = SupabaseErrorMapper.mapearError(error))
                     }
                 }
         }
@@ -262,7 +335,59 @@ class PerfilViewModel @Inject constructor(
                     _uiState.update { it.copy(mensajeExito = "Foto de perfil actualizada") }
                 }
                 .onFailure { error ->
-                    _uiState.update { it.copy(mensajeError = FirebaseErrorMapper.mapearError(error)) }
+                    _uiState.update { it.copy(mensajeError = SupabaseErrorMapper.mapearError(error)) }
+                }
+        }
+    }
+
+    fun vincularCuentaRemota(password: String, onExito: () -> Unit) {
+        if (password.isBlank()) {
+            _uiState.update { it.copy(mensajeError = "Introduce tu contraseña actual para vincular la cuenta.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(vinculandoRemoto = true, mensajeError = null, mensajeExito = null) }
+            vincularCuentaRemotaUseCase(password)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            vinculandoRemoto = false,
+                            mensajeExito = "Cuenta vinculada correctamente con Supabase"
+                        )
+                    }
+                    onExito()
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            vinculandoRemoto = false,
+                            mensajeError = SupabaseErrorMapper.mapearError(error)
+                        )
+                    }
+                }
+        }
+    }
+
+    fun sincronizarAhora() {
+        viewModelScope.launch {
+            syncManager.sincronizarAhora()
+                .onSuccess {
+                    _uiState.update { it.copy(mensajeExito = "Sincronización completada con Supabase") }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(mensajeError = SupabaseErrorMapper.mapearError(error)) }
+                }
+        }
+    }
+
+    fun reintentarFallidos() {
+        viewModelScope.launch {
+            syncManager.reintentarFallidos()
+                .onSuccess {
+                    _uiState.update { it.copy(mensajeExito = "Reintento de sincronización completado") }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(mensajeError = SupabaseErrorMapper.mapearError(error)) }
                 }
         }
     }
@@ -284,7 +409,7 @@ class PerfilViewModel @Inject constructor(
                 }
                 .onFailure { error ->
                     _uiState.update {
-                        it.copy(cambiandoPassword = false, mensajeError = FirebaseErrorMapper.mapearError(error))
+                        it.copy(cambiandoPassword = false, mensajeError = SupabaseErrorMapper.mapearError(error))
                     }
                 }
         }
@@ -333,7 +458,7 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             adminRepository.cambiarRolUsuario(uid, nuevoRol)
                 .onSuccess { _feedback.value = AdminFeedback("Rol actualizado a ${nuevoRol.etiqueta}") }
-                .onFailure { _feedback.value = AdminFeedback(FirebaseErrorMapper.mapearError(it), esError = true) }
+                .onFailure { _feedback.value = AdminFeedback(SupabaseErrorMapper.mapearError(it), esError = true) }
         }
     }
 
@@ -344,7 +469,7 @@ class AdminViewModel @Inject constructor(
                     val texto = if (!activoActual) "Usuario activado" else "Usuario desactivado"
                     _feedback.value = AdminFeedback(texto)
                 }
-                .onFailure { _feedback.value = AdminFeedback(FirebaseErrorMapper.mapearError(it), esError = true) }
+                .onFailure { _feedback.value = AdminFeedback(SupabaseErrorMapper.mapearError(it), esError = true) }
         }
     }
 
@@ -354,7 +479,7 @@ class AdminViewModel @Inject constructor(
                 .onSuccess { inv ->
                     _feedback.value = AdminFeedback("Código generado: ${inv.codigo}")
                 }
-                .onFailure { _feedback.value = AdminFeedback(FirebaseErrorMapper.mapearError(it), esError = true) }
+                .onFailure { _feedback.value = AdminFeedback(SupabaseErrorMapper.mapearError(it), esError = true) }
         }
     }
 
@@ -362,7 +487,7 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             adminRepository.revocarInvitacion(codigo)
                 .onSuccess { _feedback.value = AdminFeedback("Invitación eliminada") }
-                .onFailure { _feedback.value = AdminFeedback(FirebaseErrorMapper.mapearError(it), esError = true) }
+                .onFailure { _feedback.value = AdminFeedback(SupabaseErrorMapper.mapearError(it), esError = true) }
         }
     }
 
@@ -370,7 +495,7 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             muroRepository.eliminarPublicacion(publicacionId)
                 .onSuccess { _feedback.value = AdminFeedback("Publicación eliminada") }
-                .onFailure { _feedback.value = AdminFeedback(FirebaseErrorMapper.mapearError(it), esError = true) }
+                .onFailure { _feedback.value = AdminFeedback(SupabaseErrorMapper.mapearError(it), esError = true) }
         }
     }
 

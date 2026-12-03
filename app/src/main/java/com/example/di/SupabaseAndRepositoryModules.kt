@@ -2,87 +2,74 @@ package com.example.di
 
 import android.content.Context
 import androidx.room.Room
-import com.example.R
+import com.example.BuildConfig
 import com.example.data.local.ChatDao
 import com.example.data.local.ComentarioDao
+import com.example.data.local.ComunidadDao
 import com.example.data.local.DeptBoardDatabase
+import com.example.data.local.HistoriaDao
 import com.example.data.local.InvitacionDao
 import com.example.data.local.MensajeChatDao
+import com.example.data.local.PendingUploadDao
 import com.example.data.local.PerfilPublicoDao
 import com.example.data.local.PublicacionDao
 import com.example.data.local.SesionLocalDao
+import com.example.data.local.SyncOperationDao
 import com.example.data.local.UsuarioDao
+import com.example.data.remote.supabase.DataStoreSupabaseSessionStore
+import com.example.data.remote.supabase.SupabaseSessionStore
 import com.example.data.repository.AdminRepositoryImpl
 import com.example.data.repository.AuthRepositoryImpl
 import com.example.data.repository.ChatRepositoryImpl
+import com.example.data.repository.ComunidadesRepositoryImpl
+import com.example.data.repository.HistoriasRepositoryImpl
 import com.example.data.repository.MuroRepositoryImpl
 import com.example.data.repository.StorageRepositoryImpl
 import com.example.data.repository.UsuarioRepositoryImpl
 import com.example.domain.repository.AdminRepository
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.ChatRepository
+import com.example.domain.repository.ComunidadRepository
+import com.example.domain.repository.HistoriaRepository
 import com.example.domain.repository.MuroRepository
 import com.example.domain.repository.StorageRepository
 import com.example.domain.repository.UsuarioRepository
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreSettings
-import com.google.firebase.firestore.PersistentCacheSettings
-import com.google.firebase.messaging.FirebaseMessaging
-import com.google.firebase.messaging.messaging
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.storage
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
-object FirebaseModule {
+object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideFirebaseAuth(): FirebaseAuth = Firebase.auth
+    fun provideOkHttpClient(): OkHttpClient {
+        val logging = HttpLoggingInterceptor().apply {
+            level = if (BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BASIC
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
+            redactHeader("Authorization")
+            redactHeader("apikey")
+        }
 
-    /**
-     * Resuelve siempre el ID de base de datos provisionado en firebase_applet_config.xml
-     * y habilita la caché persistente en disco de Firestore para soporte sin conexión.
-     */
-    @Provides
-    @Singleton
-    fun provideFirebaseFirestore(@ApplicationContext context: Context): FirebaseFirestore {
-        val databaseId = context.getString(R.string.firestore_database_id)
-        val db = if (databaseId.isNotBlank()) {
-            FirebaseFirestore.getInstance(databaseId)
-        } else {
-            FirebaseFirestore.getInstance()
-        }
-        runCatching {
-            val settings = FirebaseFirestoreSettings.Builder()
-                .setLocalCacheSettings(
-                    PersistentCacheSettings.newBuilder()
-                        .setSizeBytes(FirebaseFirestoreSettings.CACHE_SIZE_UNLIMITED)
-                        .build()
-                )
-                .build()
-            db.firestoreSettings = settings
-        }
-        return db
+        return OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
+            .addInterceptor(logging)
+            .build()
     }
-
-    @Provides
-    @Singleton
-    fun provideFirebaseStorage(): FirebaseStorage = Firebase.storage
-
-    @Provides
-    @Singleton
-    fun provideFirebaseMessaging(): FirebaseMessaging = Firebase.messaging
 }
 
 @Module
@@ -97,7 +84,10 @@ object DatabaseModule {
             DeptBoardDatabase::class.java,
             "deptboard.db"
         )
-            .fallbackToDestructiveMigration(dropAllTables = false)
+            .addMigrations(
+                DeptBoardDatabase.MIGRATION_1_2,
+                DeptBoardDatabase.MIGRATION_2_3
+            )
             .build()
     }
 
@@ -123,12 +113,28 @@ object DatabaseModule {
     fun provideMensajeChatDao(db: DeptBoardDatabase): MensajeChatDao = db.mensajeChatDao()
 
     @Provides
+    fun provideHistoriaDao(db: DeptBoardDatabase): HistoriaDao = db.historiaDao()
+
+    @Provides
+    fun provideComunidadDao(db: DeptBoardDatabase): ComunidadDao = db.comunidadDao()
+
+    @Provides
     fun provideInvitacionDao(db: DeptBoardDatabase): InvitacionDao = db.invitacionDao()
+
+    @Provides
+    fun provideSyncOperationDao(db: DeptBoardDatabase): SyncOperationDao = db.syncOperationDao()
+
+    @Provides
+    fun providePendingUploadDao(db: DeptBoardDatabase): PendingUploadDao = db.pendingUploadDao()
 }
 
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class RepositoryModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindSupabaseSessionStore(impl: DataStoreSupabaseSessionStore): SupabaseSessionStore
 
     @Binds
     @Singleton
@@ -145,6 +151,14 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindChatRepository(impl: ChatRepositoryImpl): ChatRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindHistoriaRepository(impl: HistoriasRepositoryImpl): HistoriaRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindComunidadRepository(impl: ComunidadesRepositoryImpl): ComunidadRepository
 
     @Binds
     @Singleton

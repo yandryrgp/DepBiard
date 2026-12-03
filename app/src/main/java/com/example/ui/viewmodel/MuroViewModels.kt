@@ -4,7 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.FirebaseErrorMapper
+import com.example.core.SupabaseErrorMapper
 import com.example.core.ValidationResult
 import com.example.core.Validators
 import com.example.domain.model.CategoriaPublicacion
@@ -77,7 +77,7 @@ class MuroViewModel @Inject constructor(
                 }
                 .catch { error ->
                     if (error is CancellationException && error.cause == null) throw error
-                    emit(MuroUiState.Error(FirebaseErrorMapper.mapearError(error)))
+                    emit(MuroUiState.Error(SupabaseErrorMapper.mapearError(error)))
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), MuroUiState.Cargando)
@@ -240,7 +240,7 @@ class CrearPublicacionViewModel @Inject constructor(
                     it.copy(
                         publicando = false,
                         progresoSubida = null,
-                        errorMensaje = FirebaseErrorMapper.mapearError(error)
+                        errorMensaje = SupabaseErrorMapper.mapearError(error)
                     )
                 }
             }
@@ -293,7 +293,7 @@ class DetallePublicacionViewModel @Inject constructor(
         }
     }.catch { error ->
         if (error is CancellationException && error.cause == null) throw error
-        emit(DetallePublicacionUiState.Error(FirebaseErrorMapper.mapearError(error)))
+        emit(DetallePublicacionUiState.Error(SupabaseErrorMapper.mapearError(error)))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DetallePublicacionUiState.Cargando)
 
     fun onComentarioChange(texto: String) {
@@ -308,7 +308,7 @@ class DetallePublicacionViewModel @Inject constructor(
             res.onSuccess {
                 _nuevoComentario.value = ""
             }.onFailure { error ->
-                _eventoMensaje.value = FirebaseErrorMapper.mapearError(error)
+                _eventoMensaje.value = SupabaseErrorMapper.mapearError(error)
             }
             _enviandoComentario.value = false
         }
@@ -317,7 +317,7 @@ class DetallePublicacionViewModel @Inject constructor(
     fun alternarDestacada(actual: Boolean) {
         viewModelScope.launch {
             muroRepository.alternarDestacada(publicacionId, !actual).onFailure { error ->
-                _eventoMensaje.value = FirebaseErrorMapper.mapearError(error)
+                _eventoMensaje.value = SupabaseErrorMapper.mapearError(error)
             }
         }
     }
@@ -327,7 +327,7 @@ class DetallePublicacionViewModel @Inject constructor(
             muroRepository.eliminarPublicacion(publicacionId).onSuccess {
                 _eliminada.value = true
             }.onFailure { error ->
-                _eventoMensaje.value = FirebaseErrorMapper.mapearError(error)
+                _eventoMensaje.value = SupabaseErrorMapper.mapearError(error)
             }
         }
     }
@@ -335,7 +335,7 @@ class DetallePublicacionViewModel @Inject constructor(
     fun eliminarComentario(comentarioId: String) {
         viewModelScope.launch {
             muroRepository.eliminarComentario(comentarioId).onFailure { error ->
-                _eventoMensaje.value = FirebaseErrorMapper.mapearError(error)
+                _eventoMensaje.value = SupabaseErrorMapper.mapearError(error)
             }
         }
     }

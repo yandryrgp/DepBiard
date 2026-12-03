@@ -34,14 +34,14 @@ class IniciarSesionUseCase @Inject constructor(
                 authRepository.cerrarSesion()
                 return Result.failure(DeptBoardException.CuentaDesactivada())
             }
-            usuarioRepository.sincronizarTokenFcm(usuario.uid)
+            usuarioRepository.sincronizarPushToken(usuario.uid)
         }
         return resultado
     }
 }
 
 /**
- * Registra un nuevo usuario mediante código de invitación cerrado y transacción atómica.
+ * Registra un nuevo usuario mediante código de invitación cerrado y transacción atómica en Supabase.
  */
 class RegistrarConInvitacionUseCase @Inject constructor(
     private val authRepository: AuthRepository,
@@ -76,7 +76,7 @@ class RegistrarConInvitacionUseCase @Inject constructor(
         if (resultado.isSuccess) {
             val usuario = resultado.getOrNull()
             if (usuario != null) {
-                usuarioRepository.sincronizarTokenFcm(usuario.uid)
+                usuarioRepository.sincronizarPushToken(usuario.uid)
             }
         }
         return resultado
@@ -84,7 +84,7 @@ class RegistrarConInvitacionUseCase @Inject constructor(
 }
 
 /**
- * Verifica al arrancar si hay sesión activa en Firebase Auth y si el usuario sigue activo en Firestore.
+ * Verifica al arrancar si hay sesión activa y si el usuario sigue activo.
  */
 class VerificarSesionActivaUseCase @Inject constructor(
     private val authRepository: AuthRepository,
@@ -94,8 +94,30 @@ class VerificarSesionActivaUseCase @Inject constructor(
         val resultado = authRepository.verificarUsuarioActivo()
         val usuario = resultado.getOrNull()
         if (usuario != null && usuario.activo) {
-            usuarioRepository.sincronizarTokenFcm(usuario.uid)
+            usuarioRepository.sincronizarPushToken(usuario.uid)
         }
         return resultado
+    }
+}
+
+/**
+ * Vincula explícitamente una cuenta local (por ejemplo el administrador inicial Yandry
+ * o cuentas creadas sin conexión) con Supabase Auth + PostgreSQL y dispara la sincronización.
+ */
+class VincularCuentaRemotaUseCase @Inject constructor(
+    private val authRepository: AuthRepository,
+    private val usuarioRepository: UsuarioRepository
+) {
+    suspend operator fun invoke(password: String): Result<Usuario> {
+        val valPass = Validators.validarPassword(password)
+        if (valPass is ValidationResult.Invalido) {
+            return Result.failure(IllegalArgumentException(valPass.mensaje))
+        }
+        val res = authRepository.vincularCuentaRemota(password)
+        val usuario = res.getOrNull()
+        if (usuario != null && usuario.activo) {
+            usuarioRepository.sincronizarPushToken(usuario.uid)
+        }
+        return res
     }
 }

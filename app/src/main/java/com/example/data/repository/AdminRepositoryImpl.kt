@@ -1,148 +1,179 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.core.Constantes
 import com.example.core.DeptBoardException
 import com.example.core.NetworkMonitor
 import com.example.core.OperationType
-import com.example.core.handleFirestoreError
+import com.example.core.SyncManager
+import com.example.core.SyncReconciler
+import com.example.core.logSupabaseError
+import com.example.data.local.DeptBoardDatabase
 import com.example.data.local.DeptBoardDatabaseSeeder
 import com.example.data.local.InvitacionDao
 import com.example.data.local.InvitacionEntity
 import com.example.data.local.PerfilPublicoDao
 import com.example.data.local.SesionLocalDao
+import com.example.data.local.SyncOperationDao
+import com.example.data.local.SyncOperationEntity
 import com.example.data.local.UsuarioDao
-import com.example.data.local.toEntity
-import com.example.data.remote.InvitacionDto
-import com.example.data.remote.UsuarioDto
+import com.example.data.remote.supabase.SupabaseClient
+import com.example.data.remote.supabase.SupabaseInvitacionDto
+import com.example.data.remote.supabase.SupabaseRealtimeSync
+import com.example.data.remote.supabase.SupabaseUsuarioDto
+import com.example.data.sync.DeleteEntityPayload
+import com.example.data.sync.InvitacionCreatePayload
+import com.example.data.sync.SyncJson
+import com.example.data.sync.UsuarioUpdateActivoPayload
+import com.example.data.sync.UsuarioUpdateRolPayload
 import com.example.domain.model.Invitacion
 import com.example.domain.model.RolUsuario
+import com.example.domain.model.SyncEntityType
+import com.example.domain.model.SyncOpType
+import com.example.domain.model.SyncStatus
 import com.example.domain.model.Usuario
 import com.example.domain.repository.AdminRepository
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import java.security.SecureRandom
-import java.util.Date
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class AdminRepositoryImpl @Inject constructor(
-    private val auth: FirebaseAuth,
-    private val db: FirebaseFirestore,
+    private val supabase: SupabaseClient,
+    private val realtimeSync: SupabaseRealtimeSync,
+    private val networkMonitor: NetworkMonitor,
+    private val localDb: DeptBoardDatabase,
     private val seeder: DeptBoardDatabaseSeeder,
     private val sesionLocalDao: SesionLocalDao,
     private val usuarioDao: UsuarioDao,
     private val perfilPublicoDao: PerfilPublicoDao,
     private val invitacionDao: InvitacionDao,
-    private val networkMonitor: NetworkMonitor
+    private val syncOperationDao: SyncOperationDao,
+    private val syncManager: SyncManager,
+    private val syncReconciler: SyncReconciler
 ) : AdminRepository {
 
     private val random = SecureRandom()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observarTodosLosUsuarios(): Flow<List<Usuario>> = channelFlow {
         seeder.asegurarDatosIniciales()
 
-        val syncJob = if (auth.currentUser != null) {
-            launch {
-                db.collection(Constantes.COLECCION_USUARIOS)
-                    .orderBy("username", Query.Direction.ASCENDING)
-                    .snapshots()
-                    .catch { error ->
-                        if (error is CancellationException && error.cause == null) throw error
-                        handleFirestoreError(error, OperationType.LIST, Constantes.COLECCION_USUARIOS, auth)
+        val syncJob = launch {
+            combine(
+                syncManager.observarRemoteUid(),
+                networkMonitor.isConnected
+            ) { remoteUid, conectado -> remoteUid to conectado }
+                .flatMapLatest { (remoteUid, conectado) ->
+                    if (conectado && supabase.config.estaConfigurado && remoteUid != null) {
+                        realtimeSync.observarRefrescosTabla(Constantes.TABLA_USUARIOS)
+                    } else {
+                        emptyFlow()
                     }
-                    .collect { snapshot ->
-                        val remotos = snapshot.toObjects(
-                            UsuarioDto::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                }
+                .collect {
+                    runCatching {
+                        val remotos = supabase.selectList<SupabaseUsuarioDto>(
+                            table = Constantes.TABLA_USUARIOS,
+                            query = "select=*&order=username.asc"
                         ).map { it.toDomain() }
-                        if (remotos.isNotEmpty()) {
-                            val entidades = remotos.map { remoto ->
-                                val existente = usuarioDao.obtenerPorUid(remoto.uid)
-                                remoto.toEntity(
-                                    passwordSalt = existente?.passwordSalt,
-                                    passwordHash = existente?.passwordHash,
-                                    esCuentaFirebase = true
-                                )
-                            }
-                            usuarioDao.upsertAll(entidades)
-                            perfilPublicoDao.upsertAll(entidades.map { it.toPerfilPublicoEntity() })
-                        }
+                        syncReconciler.reconciliarUsuarios(remotos)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        logSupabaseError(err, OperationType.LIST, Constantes.TABLA_USUARIOS, supabase.currentUserId)
                     }
-            }
-        } else null
+                }
+        }
 
         usuarioDao.observarTodos()
             .map { lista -> lista.map { it.toDomain() } }
             .collect { send(it) }
 
-        syncJob?.cancel()
+        syncJob.cancel()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observarInvitaciones(): Flow<List<Invitacion>> = channelFlow {
-        val syncJob = if (auth.currentUser != null) {
-            launch {
-                db.collection(Constantes.COLECCION_INVITACIONES)
-                    .orderBy("codigo", Query.Direction.ASCENDING)
-                    .snapshots()
-                    .catch { error ->
-                        if (error is CancellationException && error.cause == null) throw error
-                        handleFirestoreError(error, OperationType.LIST, Constantes.COLECCION_INVITACIONES, auth)
+        val syncJob = launch {
+            combine(
+                syncManager.observarRemoteUid(),
+                networkMonitor.isConnected
+            ) { remoteUid, conectado -> remoteUid to conectado }
+                .flatMapLatest { (remoteUid, conectado) ->
+                    if (conectado && supabase.config.estaConfigurado && remoteUid != null) {
+                        realtimeSync.observarRefrescosTabla(Constantes.TABLA_INVITACIONES)
+                    } else {
+                        emptyFlow()
                     }
-                    .collect { snapshot ->
-                        val entidades = snapshot.toObjects(
-                            InvitacionDto::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).map { it.toDomain().toEntity() }
-                        if (entidades.isNotEmpty()) {
-                            invitacionDao.upsertAll(entidades)
-                        }
+                }
+                .collect {
+                    runCatching {
+                        val remotas = supabase.selectList<SupabaseInvitacionDto>(
+                            table = Constantes.TABLA_INVITACIONES,
+                            query = "select=*&order=codigo.desc"
+                        ).map { it.toDomain() }
+                        syncReconciler.reconciliarInvitaciones(
+                            remotos = remotas,
+                            isFromCache = false
+                        )
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        logSupabaseError(err, OperationType.LIST, Constantes.TABLA_INVITACIONES, supabase.currentUserId)
                     }
-            }
-        } else null
+                }
+        }
 
         invitacionDao.observarTodas()
             .map { lista -> lista.map { it.toDomain() } }
             .collect { send(it) }
 
-        syncJob?.cancel()
+        syncJob.cancel()
     }
 
     override suspend fun cambiarRolUsuario(uid: String, nuevoRol: RolUsuario): Result<Unit> {
         return try {
             val adminUid = obtenerAdminUid()
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val ahora = System.currentTimeMillis()
+            val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
 
-            usuarioDao.actualizarRol(uid, nuevoRol.name)
-            perfilPublicoDao.actualizarRol(uid, nuevoRol.name)
-
-            if (auth.currentUser?.uid == adminUid && networkMonitor.estaConectadoAhora()) {
-                runCatching {
-                    val usuarioRef = db.collection(Constantes.COLECCION_USUARIOS).document(uid)
-                    val perfilRef = db.collection(Constantes.COLECCION_PERFILES_PUBLICOS).document(uid)
-                    db.runBatch { batch ->
-                        batch.update(usuarioRef, "rol", nuevoRol.name)
-                        batch.update(perfilRef, "rol", nuevoRol.name)
-                    }.await()
-                }
+            localDb.withTransaction {
+                usuarioDao.actualizarRol(uid, nuevoRol.name, estadoInicial.name, ahora)
+                perfilPublicoDao.actualizarRol(uid, nuevoRol.name, estadoInicial.name, ahora)
+                syncOperationDao.upsert(
+                    SyncOperationEntity(
+                        id = UUID.randomUUID().toString().replace("-", "").take(20),
+                        entityType = SyncEntityType.USUARIO.name,
+                        entityId = uid,
+                        parentId = null,
+                        operationType = SyncOpType.UPDATE.name,
+                        payloadJson = SyncJson.encode(UsuarioUpdateRolPayload(nuevoRol.name)),
+                        ownerLocalUid = adminUid,
+                        status = estadoInicial.name,
+                        retryCount = 0,
+                        lastError = null,
+                        createdAtMillis = ahora,
+                        updatedAtMillis = ahora
+                    )
+                )
             }
 
+            syncManager.programarSincronizacion()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "${Constantes.COLECCION_USUARIOS}/$uid", auth)
+            logSupabaseError(e, OperationType.UPDATE, "${Constantes.TABLA_USUARIOS}/$uid", supabase.currentUserId)
             Result.failure(e)
         }
     }
@@ -157,21 +188,35 @@ class AdminRepositoryImpl @Inject constructor(
                 )
             }
 
-            usuarioDao.actualizarActivo(uid, activo)
+            val ahora = System.currentTimeMillis()
+            val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
 
-            if (auth.currentUser?.uid == adminUid && networkMonitor.estaConectadoAhora()) {
-                runCatching {
-                    db.collection(Constantes.COLECCION_USUARIOS)
-                        .document(uid)
-                        .update("activo", activo)
-                        .await()
-                }
+            localDb.withTransaction {
+                usuarioDao.actualizarActivo(uid, activo, estadoInicial.name, ahora)
+                syncOperationDao.upsert(
+                    SyncOperationEntity(
+                        id = UUID.randomUUID().toString().replace("-", "").take(20),
+                        entityType = SyncEntityType.USUARIO.name,
+                        entityId = uid,
+                        parentId = null,
+                        operationType = SyncOpType.UPDATE.name,
+                        payloadJson = SyncJson.encode(UsuarioUpdateActivoPayload(activo)),
+                        ownerLocalUid = adminUid,
+                        status = estadoInicial.name,
+                        retryCount = 0,
+                        lastError = null,
+                        createdAtMillis = ahora,
+                        updatedAtMillis = ahora
+                    )
+                )
             }
+
+            syncManager.programarSincronizacion()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "${Constantes.COLECCION_USUARIOS}/$uid", auth)
+            logSupabaseError(e, OperationType.UPDATE, "${Constantes.TABLA_USUARIOS}/$uid", supabase.currentUserId)
             Result.failure(e)
         }
     }
@@ -184,42 +229,59 @@ class AdminRepositoryImpl @Inject constructor(
                 ?: return Result.failure(DeptBoardException.SinPermiso())
 
             val codigo = generarCodigoAleatorio()
+            val ahora = System.currentTimeMillis()
+            val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
 
-            invitacionDao.upsert(
-                InvitacionEntity(
-                    codigo = codigo,
-                    creadaPor = adminUid,
-                    usada = false,
-                    rolAsignado = rolAsignado.name
-                )
-            )
-
-            if (auth.currentUser?.uid == adminUid && networkMonitor.estaConectadoAhora()) {
-                runCatching {
-                    val payload = mapOf(
-                        "creadaPor" to adminUid,
-                        "usada" to false,
-                        "rolAsignado" to rolAsignado.name
+            localDb.withTransaction {
+                invitacionDao.upsert(
+                    InvitacionEntity(
+                        codigo = codigo,
+                        creadaPor = adminUid,
+                        usada = false,
+                        rolAsignado = rolAsignado.name,
+                        syncStatus = estadoInicial.name,
+                        eliminadoLocalmente = false,
+                        updatedAtMillis = ahora
                     )
-                    db.collection(Constantes.COLECCION_INVITACIONES)
-                        .document(codigo)
-                        .set(payload)
-                        .await()
-                }
+                )
+                syncOperationDao.upsert(
+                    SyncOperationEntity(
+                        id = UUID.randomUUID().toString().replace("-", "").take(20),
+                        entityType = SyncEntityType.INVITACION.name,
+                        entityId = codigo,
+                        parentId = null,
+                        operationType = SyncOpType.CREATE.name,
+                        payloadJson = SyncJson.encode(
+                            InvitacionCreatePayload(
+                                creadaPor = adminUid,
+                                usada = false,
+                                rolAsignado = rolAsignado.name
+                            )
+                        ),
+                        ownerLocalUid = adminUid,
+                        status = estadoInicial.name,
+                        retryCount = 0,
+                        lastError = null,
+                        createdAtMillis = ahora,
+                        updatedAtMillis = ahora
+                    )
+                )
             }
 
+            syncManager.programarSincronizacion()
             Result.success(
                 Invitacion(
                     codigo = codigo,
                     creadaPor = adminUid,
                     usada = false,
-                    rolAsignado = rolAsignado
+                    rolAsignado = rolAsignado,
+                    syncStatus = estadoInicial
                 )
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, Constantes.COLECCION_INVITACIONES, auth)
+            logSupabaseError(e, OperationType.CREATE, Constantes.TABLA_INVITACIONES, supabase.currentUserId)
             Result.failure(e)
         }
     }
@@ -228,28 +290,49 @@ class AdminRepositoryImpl @Inject constructor(
         return try {
             val adminUid = obtenerAdminUid()
                 ?: return Result.failure(DeptBoardException.SinPermiso())
+            val ahora = System.currentTimeMillis()
+            val estadoInicial = if (supabase.currentUserId != null) SyncStatus.PENDIENTE else SyncStatus.ESPERANDO_AUTH
 
-            invitacionDao.eliminarPorCodigo(codigo)
+            localDb.withTransaction {
+                val ops = syncOperationDao.obtenerPorEntidad(SyncEntityType.INVITACION.name, codigo)
+                val eraCreateSinSubir = ops.any { it.operationType == SyncOpType.CREATE.name }
+                syncOperationDao.eliminarPorEntidad(SyncEntityType.INVITACION.name, codigo)
 
-            if (auth.currentUser?.uid == adminUid && networkMonitor.estaConectadoAhora()) {
-                runCatching {
-                    db.collection(Constantes.COLECCION_INVITACIONES)
-                        .document(codigo)
-                        .delete()
-                        .await()
+                if (eraCreateSinSubir) {
+                    invitacionDao.eliminarPorCodigo(codigo)
+                } else {
+                    invitacionDao.marcarEliminadaLocalmente(codigo, estadoInicial.name, ahora)
+                    syncOperationDao.upsert(
+                        SyncOperationEntity(
+                            id = UUID.randomUUID().toString().replace("-", "").take(20),
+                            entityType = SyncEntityType.INVITACION.name,
+                            entityId = codigo,
+                            parentId = null,
+                            operationType = SyncOpType.DELETE.name,
+                            payloadJson = SyncJson.encode(DeleteEntityPayload(codigo)),
+                            ownerLocalUid = adminUid,
+                            status = estadoInicial.name,
+                            retryCount = 0,
+                            lastError = null,
+                            createdAtMillis = ahora,
+                            updatedAtMillis = ahora
+                        )
+                    )
                 }
             }
+
+            syncManager.programarSincronizacion()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "${Constantes.COLECCION_INVITACIONES}/$codigo", auth)
+            logSupabaseError(e, OperationType.DELETE, "${Constantes.TABLA_INVITACIONES}/$codigo", supabase.currentUserId)
             Result.failure(e)
         }
     }
 
     private suspend fun obtenerAdminUid(): String? {
-        val uid = sesionLocalDao.obtenerUid() ?: auth.currentUser?.uid ?: return null
+        val uid = sesionLocalDao.obtenerUid() ?: supabase.currentUserId ?: return null
         val usuario = usuarioDao.obtenerPorUid(uid)?.toDomain() ?: return null
         return if (usuario.activo && usuario.rol == RolUsuario.ADMIN) uid else null
     }

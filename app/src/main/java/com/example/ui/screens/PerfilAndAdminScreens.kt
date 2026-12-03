@@ -26,16 +26,23 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +64,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +78,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -82,8 +91,11 @@ import com.example.domain.model.Usuario
 import com.example.ui.components.AvatarUsuario
 import com.example.ui.components.BadgeCategoria
 import com.example.ui.components.BadgeRol
+import com.example.ui.components.ChipEstadoSync
 import com.example.ui.components.DateFormatter
+import com.example.ui.components.DialogoDiagnosticoSync
 import com.example.ui.components.EstadoError
+import com.example.ui.theme.DeptBoardThemeTokens
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.PerfilViewModel
 
@@ -96,8 +108,12 @@ fun PerfilScreen(
     viewModel: PerfilViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val syncSummary by viewModel.syncSummary.collectAsStateWithLifecycle()
+    val logsDiagnostico by viewModel.logsDiagnostico.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var mostrarDialogoPass by remember { mutableStateOf(false) }
+    var mostrarDialogoVincular by remember { mutableStateOf(false) }
+    var mostrarDialogoDiagnostico by remember { mutableStateOf(false) }
 
     LaunchedEffect(usuarioActual?.nombreVisible) {
         viewModel.inicializarNombre(usuarioActual?.nombreVisible)
@@ -162,6 +178,74 @@ fun PerfilScreen(
         )
     }
 
+    if (mostrarDialogoVincular) {
+        var passwordActual by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!state.vinculandoRemoto) mostrarDialogoVincular = false },
+            title = { Text(stringResource(R.string.sync_vincular_titulo)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.sync_vincular_descripcion),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = passwordActual,
+                        onValueChange = { passwordActual = it },
+                        label = { Text(stringResource(R.string.perfil_password_actual)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vincular_remoto_password_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !state.vinculandoRemoto && passwordActual.isNotBlank(),
+                    onClick = {
+                        viewModel.vincularCuentaRemota(passwordActual) {
+                            mostrarDialogoVincular = false
+                        }
+                    },
+                    modifier = Modifier.testTag("vincular_remoto_confirm_button")
+                ) {
+                    if (state.vinculandoRemoto) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(stringResource(R.string.sync_accion_vincular))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !state.vinculandoRemoto,
+                    onClick = { mostrarDialogoVincular = false }
+                ) {
+                    Text(stringResource(R.string.accion_cancelar))
+                }
+            }
+        )
+    }
+
+    if (mostrarDialogoDiagnostico) {
+        val configStatus = remember(syncSummary.remoteUid, syncSummary.estaConectado) {
+            viewModel.obtenerConfigStatus()
+        }
+        DialogoDiagnosticoSync(
+            configStatus = configStatus,
+            syncSummary = syncSummary,
+            logs = logsDiagnostico,
+            onSincronizar = viewModel::sincronizarAhora,
+            onReintentar = viewModel::reintentarFallidos,
+            onCerrar = { mostrarDialogoDiagnostico = false }
+        )
+    }
+
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -181,59 +265,189 @@ fun PerfilScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                AvatarUsuario(
-                    nombre = usuarioActual?.nombreParaMostrar ?: "U",
-                    fotoUrl = usuarioActual?.fotoUrl,
-                    tamano = 92.dp
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AvatarUsuario(
+                            nombre = usuarioActual?.nombreParaMostrar ?: "U",
+                            fotoUrl = usuarioActual?.fotoUrl,
+                            tamano = 92.dp
                         )
+
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.perfil_cambiar_foto))
+                        }
+
+                        state.progresoFoto?.let { pct ->
+                            LinearProgressIndicator(
+                                progress = { pct / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        Text(
+                            text = "@${usuarioActual?.username ?: ""}",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        usuarioActual?.let { BadgeRol(rol = it.rol) }
+
+                        OutlinedTextField(
+                            value = state.nombreVisibleEditado,
+                            onValueChange = viewModel::onNombreVisibleChange,
+                            label = { Text(stringResource(R.string.perfil_nombre_visible)) },
+                            supportingText = { Text(stringResource(R.string.perfil_nombre_visible_hint)) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("perfil_nombre_visible_input")
+                        )
+
+                        Button(
+                            onClick = { viewModel.guardarNombreVisible(usuarioActual?.fotoUrl) },
+                            enabled = !state.cargandoGuardado,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("perfil_save_button")
+                        ) {
+                            Text(stringResource(R.string.perfil_guardar))
+                        }
                     }
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.perfil_cambiar_foto))
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (syncSummary.cuentaVinculada) {
+                                    Icons.Filled.CloudDone
+                                } else {
+                                    Icons.Filled.CloudOff
+                                },
+                                contentDescription = null,
+                                tint = if (syncSummary.cuentaVinculada) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.sync_titulo_seccion),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (syncSummary.cuentaVinculada) {
+                                        stringResource(R.string.sync_cuenta_vinculada)
+                                    } else {
+                                        stringResource(R.string.sync_cuenta_no_vinculada)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Pendientes: ${syncSummary.pendientesCount + syncSummary.subidasPendientesCount} · " +
+                                "En espera: ${syncSummary.esperandoAuthCount} · " +
+                                "Fallidos: ${syncSummary.erroresCount}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        syncSummary.ultimoError?.takeIf { it.isNotBlank() }?.let { err ->
+                            Text(
+                                text = "Último aviso: $err",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        if (!syncSummary.cuentaVinculada || usuarioActual?.esCuentaRemota != true) {
+                            Button(
+                                onClick = { mostrarDialogoVincular = true },
+                                enabled = !state.vinculandoRemoto,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("perfil_vincular_remoto_button")
+                            ) {
+                                Icon(Icons.Filled.Link, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.sync_vincular_boton))
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = viewModel::sincronizarAhora,
+                                enabled = syncSummary.cuentaVinculada && syncSummary.estaConectado && !syncSummary.sincronizando,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("perfil_sync_ahora_button")
+                            ) {
+                                Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.sync_ahora))
+                            }
+
+                            if (syncSummary.erroresCount > 0 || syncSummary.esperandoAuthCount > 0) {
+                                OutlinedButton(
+                                    onClick = viewModel::reintentarFallidos,
+                                    enabled = syncSummary.estaConectado && !syncSummary.sincronizando,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.accion_reintentar))
+                                }
+                            }
+                        }
+
+                        TextButton(
+                            onClick = { mostrarDialogoDiagnostico = true },
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .testTag("perfil_diagnostico_button")
+                        ) {
+                            Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.sync_diagnostico_boton))
+                        }
+                    }
                 }
-
-                state.progresoFoto?.let { pct ->
-                    LinearProgressIndicator(
-                        progress = { pct / 100f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                Text(
-                    text = "@${usuarioActual?.username ?: ""}",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                usuarioActual?.let { BadgeRol(rol = it.rol) }
-
-                OutlinedTextField(
-                    value = state.nombreVisibleEditado,
-                    onValueChange = viewModel::onNombreVisibleChange,
-                    label = { Text(stringResource(R.string.perfil_nombre_visible)) },
-                    supportingText = { Text(stringResource(R.string.perfil_nombre_visible_hint)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("perfil_nombre_visible_input")
-                )
-
-                Button(
-                    onClick = { viewModel.guardarNombreVisible(usuarioActual?.fotoUrl) },
-                    enabled = !state.cargandoGuardado,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("perfil_save_button")
-                ) {
-                    Text(stringResource(R.string.perfil_guardar))
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                 if (usuarioActual?.rol?.esAdmin == true) {
                     Button(
@@ -295,10 +509,17 @@ fun AdminScreen(
         }
     }
 
+    val extra = DeptBoardThemeTokens.extraColors
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = extra.headerBackground,
+                    titleContentColor = extra.headerContent,
+                    navigationIconContentColor = extra.headerContent
+                ),
                 title = { Text(stringResource(R.string.admin_titulo)) },
                 navigationIcon = {
                     IconButton(onClick = onVolver) {
@@ -509,7 +730,13 @@ fun AdminScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(inv.codigo, style = MaterialTheme.typography.titleMedium)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(inv.codigo, style = MaterialTheme.typography.titleMedium)
+                                            ChipEstadoSync(syncStatus = inv.syncStatus)
+                                        }
                                         Text(
                                             text = "${inv.rolAsignado.etiqueta} · $estadoTexto · Sin caducidad",
                                             style = MaterialTheme.typography.bodySmall,
@@ -558,7 +785,13 @@ fun AdminScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        BadgeCategoria(pub.categoria)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            BadgeCategoria(pub.categoria)
+                                            ChipEstadoSync(syncStatus = pub.syncStatus)
+                                        }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(pub.titulo, style = MaterialTheme.typography.titleMedium)
                                         Text(

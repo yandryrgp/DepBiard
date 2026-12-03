@@ -3,7 +3,7 @@
     <string name="app_name">DeptBoard</string>
     <string name="app_tagline">Comunicación interna del departamento</string>
 
-    <!-- Notificaciones FCM -->
+    <!-- Notificaciones -->
     <string name="fcm_channel_id">deptboard_notifications</string>
     <string name="fcm_channel_name">Avisos y Chat del Departamento</string>
     <string name="fcm_channel_description">Notificaciones de publicaciones oficiales y mensajes del chat departamental</string>
@@ -42,7 +42,9 @@
 
     <!-- Navegación principal -->
     <string name="nav_muro">Muro</string>
-    <string name="nav_chat">Chat</string>
+    <string name="nav_chat">Chats</string>
+    <string name="nav_historias">Estados</string>
+    <string name="nav_comunidades">Comunidad</string>
     <string name="nav_perfil">Perfil</string>
     <string name="nav_admin">Panel Admin</string>
 
@@ -81,14 +83,43 @@
     <string name="detalle_pub_enviar_comentario">Enviar comentario</string>
 
     <!-- Chat -->
-    <string name="chat_titulo">Chat departamental</string>
+    <string name="chat_titulo">Chats</string>
+    <string name="chat_buscar_hint">Buscar chats o mensajes…</string>
+    <string name="chat_filtro_todos">Todos</string>
+    <string name="chat_filtro_general">General</string>
+    <string name="chat_filtro_equipos">Grupos</string>
+    <string name="chat_filtro_comunidad">Comunidades</string>
     <string name="chat_lista_vacia">No tienes chats disponibles.</string>
-    <string name="chat_nuevo_equipo">Nuevo chat de equipo</string>
+    <string name="chat_nuevo_equipo">Nuevo grupo</string>
     <string name="chat_mensajes_vacio">No hay mensajes aún. ¡Inicia la conversación!</string>
-    <string name="chat_escribir_mensaje">Escribe un mensaje…</string>
+    <string name="chat_escribir_mensaje">Mensaje</string>
     <string name="chat_adjuntar_imagen">Adjuntar imagen</string>
     <string name="chat_enviar">Enviar</string>
     <string name="chat_subiendo_imagen">Enviando imagen…</string>
+
+    <!-- Historias / Estados -->
+    <string name="historias_titulo">Novedades</string>
+    <string name="historias_mi_estado">Mi estado</string>
+    <string name="historias_toca_anadir">Toca para añadir una actualización (24 h)</string>
+    <string name="historias_recientes">Recientes</string>
+    <string name="historias_vistas">Vistos</string>
+    <string name="historias_vacio">No hay estados recientes del equipo. ¡Publica el primero!</string>
+    <string name="historias_nuevo_texto">Estado de texto</string>
+    <string name="historias_nueva_foto">Estado con foto</string>
+    <string name="historias_escribe_algo">Escribe un estado para tu departamento…</string>
+    <string name="historias_pie_foto">Añade un comentario (opcional)</string>
+    <string name="historias_publicar">Publicar estado</string>
+
+    <!-- Comunidades -->
+    <string name="comunidades_titulo">Comunidades</string>
+    <string name="comunidades_nueva">Nueva comunidad</string>
+    <string name="comunidades_subtitulo_banner">Organiza equipos, avisos y proyectos del departamento en un solo lugar</string>
+    <string name="comunidades_crear_titulo">Crear comunidad</string>
+    <string name="comunidades_campo_nombre">Nombre de la comunidad</string>
+    <string name="comunidades_campo_desc">Descripción o propósito</string>
+    <string name="comunidades_anadir_grupo">Añadir grupo</string>
+    <string name="comunidades_canal_avisos">Avisos de la comunidad</string>
+    <string name="comunidades_vacio">Aún no hay comunidades creadas. Crea una para agrupar equipos.</string>
 
     <!-- Perfil -->
     <string name="perfil_titulo">Mi perfil</string>
@@ -119,4 +150,23 @@
     <string name="admin_estado_inactivo">Desactivado</string>
     <string name="admin_codigo_copiado">Código copiado al portapapeles</string>
     <string name="admin_usuario_desactivado_aviso">Tu cuenta ha sido desactivada por un administrador.</string>
+
+    <!-- Sincronización híbrida y diagnóstico Supabase -->
+    <string name="sync_titulo_seccion">Sincronización y servidor</string>
+    <string name="sync_cuenta_vinculada">Vinculada con Supabase</string>
+    <string name="sync_cuenta_no_vinculada">Cuenta local sin vincular a Supabase</string>
+    <string name="sync_vincular_boton">Vincular cuenta con Supabase</string>
+    <string name="sync_vincular_titulo">Vincular con Supabase</string>
+    <string name="sync_vincular_descripcion">Introduce tu contraseña actual para autenticar tu cuenta en tu servidor Supabase autohospedado y sincronizar tus datos entre dispositivos.</string>
+    <string name="sync_vincular_exito">Cuenta vinculada correctamente con Supabase</string>
+    <string name="sync_ahora">Sincronizar ahora</string>
+    <string name="sync_reintentar_fallidos">Reintentar fallidos</string>
+    <string name="sync_diagnostico_boton">Diagnóstico Supabase</string>
+    <string name="sync_diagnostico_titulo">Diagnóstico de sincronización</string>
+    <string name="sync_en_progreso">Sincronizando cambios con Supabase…</string>
+    <string name="sync_pendientes_banner">Cambios pendientes de sincronizar en cola</string>
+    <string name="sync_error_banner">Error al sincronizar con Supabase</string>
+    <string name="sync_esperando_vinculacion_banner">Cuenta local sin vincular: vincula con Supabase para compartir entre dispositivos</string>
+    <string name="sync_accion_vincular">Vincular</string>
+    <string name="sync_accion_diagnostico">Diagnóstico</string>
 </resources>

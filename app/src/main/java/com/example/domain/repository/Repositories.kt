@@ -62,6 +62,7 @@ interface ChatRepository {
     fun observarMensajes(chatId: String): Flow<List<MensajeChat>>
     suspend fun asegurarChatGeneral()
     suspend fun crearChatEquipo(nombre: String, miembrosUids: List<String>): Result<String>
+    suspend fun eliminarChat(chatId: String): Result<Unit>
     suspend fun enviarMensajeTexto(chatId: String, texto: String): Result<Unit>
     suspend fun enviarMensajeImagen(
         chatId: String,

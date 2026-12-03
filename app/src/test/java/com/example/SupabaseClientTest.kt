@@ -197,6 +197,44 @@ class SupabaseClientTest {
     }
 
     @Test
+    fun `login usa expires_in cuando expires_at llega vencido y no renueva inmediatamente`() = runTest {
+        val store = InMemorySupabaseSessionStore()
+        val refreshCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val client = buildClient(store) { req ->
+            when {
+                req.url.queryParameter("grant_type") == "password" -> 200 to """
+                    {
+                      "access_token": "jwt_login",
+                      "refresh_token": "refresh_login",
+                      "expires_in": 3600,
+                      "expires_at": 1,
+                      "user": { "id": "uuid-yandry-1", "email": "yandry@deptboard.local" }
+                    }
+                """.trimIndent()
+                req.url.queryParameter("grant_type") == "refresh_token" -> {
+                    refreshCalls.incrementAndGet()
+                    200 to """
+                        {
+                          "access_token": "jwt_refresh",
+                          "refresh_token": "refresh_refresh",
+                          "expires_in": 3600,
+                          "user": { "id": "uuid-yandry-1", "email": "yandry@deptboard.local" }
+                        }
+                    """.trimIndent()
+                }
+                req.url.encodedPath == "/rest/v1/publicaciones" -> 200 to "[]"
+                else -> 404 to "{}"
+            }
+        }
+
+        assertTrue(client.signInWithPassword("yandry@deptboard.local", "secreto123").isSuccess)
+        client.selectList<SupabasePublicacionDto>("publicaciones", "select=*")
+
+        assertEquals(0, refreshCalls.get())
+        assertEquals("jwt_login", store.currentSession?.accessToken)
+    }
+
+    @Test
     fun `upsertUnit y uploadFile envian cabeceras correctas y devuelven URL publica`() = runTest {
         val store = InMemorySupabaseSessionStore(
             SupabaseAuthSession(

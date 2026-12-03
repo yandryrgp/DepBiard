@@ -963,9 +963,7 @@ class SyncManager @Inject constructor(
                 )
                 buildJsonObject {
                     put("nombre_visible", payload.nombreVisible)
-                    if (!fotoResuelta.isNullOrBlank()) {
-                        put("foto_url", fotoResuelta)
-                    }
+                    put("foto_url", fotoResuelta)
                 }
             }
             op.payloadJson.contains("\"rol\"") -> {

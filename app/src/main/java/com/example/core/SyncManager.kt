@@ -744,7 +744,11 @@ class SyncManager @Inject constructor(
                     if (existente != null) return
                 }
                 val miembrosMapeados = mapearListaUuids(payload.miembros, op.ownerLocalUid, remoteUid)
-                val creadorRemoto = payload.creadorId?.let { resolverUuidUsuario(it, op.ownerLocalUid, remoteUid) }
+                val creadorRemoto = resolverUuidUsuario(
+                    payload.creadorId ?: op.ownerLocalUid,
+                    op.ownerLocalUid,
+                    remoteUid
+                )
                 supabase.upsertUnit(
                     table = Constantes.TABLA_CHATS,
                     body = SupabaseChatDto(

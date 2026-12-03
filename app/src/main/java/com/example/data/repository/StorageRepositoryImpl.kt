@@ -83,7 +83,7 @@ class StorageRepositoryImpl @Inject constructor(
 
     override fun subirFotoPerfil(uid: String, uri: Uri): Flow<EstadoSubida> {
         val remoteUid = supabase.currentUserId ?: uid
-        val ruta = "${Constantes.STORAGE_PERFILES}/$remoteUid.jpg"
+        val ruta = "${Constantes.STORAGE_PERFILES}/$remoteUid"
         return subirUriConCola(
             entityType = SyncEntityType.PERFIL_PUBLICO.name,
             entityId = uid,
@@ -153,7 +153,7 @@ class StorageRepositoryImpl @Inject constructor(
             return@channelFlow
         }
 
-        val contentType = resolverContentType(rutaStorage)
+        val contentType = resolverContentType(rutaStorage, entityType)
         try {
             val remoteUrl = supabase.uploadFile(
                 storagePath = rutaStorage,
@@ -191,7 +191,7 @@ class StorageRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun resolverContentType(storagePath: String): String {
+    private fun resolverContentType(storagePath: String, entityType: String): String {
         return when (storagePath.substringAfterLast('.', "").lowercase()) {
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
@@ -199,7 +199,11 @@ class StorageRepositoryImpl @Inject constructor(
             "pdf" -> "application/pdf"
             "doc" -> "application/msword"
             "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            else -> "application/octet-stream"
+            else -> if (entityType == SyncEntityType.PUBLICACION.name) {
+                "application/octet-stream"
+            } else {
+                "image/jpeg"
+            }
         }
     }
 

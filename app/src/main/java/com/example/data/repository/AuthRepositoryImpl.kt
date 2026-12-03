@@ -82,8 +82,7 @@ class AuthRepositoryImpl @Inject constructor(
             val usuarioLocal = usuarioDao.obtenerPorUsername(usernameLimpio)
 
             if (networkMonitor.estaConectadoAhora() &&
-                supabase.config.estaConfigurado &&
-                (usuarioLocal == null || usuarioLocal.esCuentaRemota)
+                supabase.config.estaConfigurado
             ) {
                 val resultadoRemoto = intentarLoginSupabase(usernameLimpio, password, usuarioLocal)
                 if (resultadoRemoto != null) {
@@ -245,10 +244,15 @@ class AuthRepositoryImpl @Inject constructor(
                 return Result.failure(IllegalStateException("No se pudo obtener el identificador de Supabase."))
             }
 
-            var remoto = supabase.selectSingleOrNull<SupabaseUsuarioDto>(
-                table = Constantes.TABLA_USUARIOS,
-                query = "select=*&uid=eq.${supabase.encodeQuery(remoteUid)}"
-            )?.toDomain()
+            var remoto = runCatching {
+                supabase.selectSingleOrNull<SupabaseUsuarioDto>(
+                    table = Constantes.TABLA_USUARIOS,
+                    query = "select=*&uid=eq.${supabase.encodeQuery(remoteUid)}"
+                )?.toDomain()
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                null
+            }
 
             if (remoto == null) {
                 remoto = when {
@@ -545,10 +549,18 @@ class AuthRepositoryImpl @Inject constructor(
                 supabase.config.estaConfigurado
             ) {
                 runCatching {
-                    val remoto = supabase.selectSingleOrNull<SupabaseUsuarioDto>(
+                    var remoto = supabase.selectSingleOrNull<SupabaseUsuarioDto>(
                         table = Constantes.TABLA_USUARIOS,
                         query = "select=*&uid=eq.${supabase.encodeQuery(remoteUid)}"
                     )?.toDomain()
+                    if (remoto == null && existente?.username == PasswordHasher.INITIAL_ADMIN_USERNAME) {
+                        remoto = runCatching {
+                            crearPerfilBootstrapEnSupabase(
+                                usernameLimpio = existente.username,
+                                nombreVisible = existente.nombreVisible ?: PasswordHasher.INITIAL_ADMIN_NOMBRE_VISIBLE
+                            )
+                        }.getOrNull()
+                    }
                     if (remoto != null) {
                         val entity = remoto.toEntity(
                             passwordSalt = existente?.passwordSalt,

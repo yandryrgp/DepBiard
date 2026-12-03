@@ -628,6 +628,7 @@ CREATE POLICY deptboard_storage_insert ON storage.objects
         AND (
             name NOT LIKE 'perfiles/%'
             OR name = 'perfiles/' || auth.uid()::text
+            OR name = 'perfiles/' || auth.uid()::text || '.jpg'
             OR name LIKE 'perfiles/' || auth.uid()::text || '/%'
             OR public.es_admin()
         )
@@ -639,8 +640,28 @@ CREATE POLICY deptboard_storage_update ON storage.objects
         bucket_id = 'deptboard'
         AND public.es_usuario_activo()
         AND (
+            name NOT LIKE 'publicaciones/%'
+            OR public.puede_publicar_muro()
+        )
+        AND (
             name NOT LIKE 'perfiles/%'
             OR name = 'perfiles/' || auth.uid()::text
+            OR name = 'perfiles/' || auth.uid()::text || '.jpg'
+            OR name LIKE 'perfiles/' || auth.uid()::text || '/%'
+            OR public.es_admin()
+        )
+    )
+    WITH CHECK (
+        bucket_id = 'deptboard'
+        AND public.es_usuario_activo()
+        AND (
+            name NOT LIKE 'publicaciones/%'
+            OR public.puede_publicar_muro()
+        )
+        AND (
+            name NOT LIKE 'perfiles/%'
+            OR name = 'perfiles/' || auth.uid()::text
+            OR name = 'perfiles/' || auth.uid()::text || '.jpg'
             OR name LIKE 'perfiles/' || auth.uid()::text || '/%'
             OR public.es_admin()
         )
@@ -652,3 +673,6 @@ CREATE POLICY deptboard_storage_delete ON storage.objects
         bucket_id = 'deptboard'
         AND (public.es_admin() OR (public.es_usuario_activo() AND owner = auth.uid()))
     );
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated;

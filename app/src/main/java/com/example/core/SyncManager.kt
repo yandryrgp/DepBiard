@@ -26,7 +26,9 @@ import com.example.data.local.SesionLocalDao
 import com.example.data.local.SyncOperationDao
 import com.example.data.local.SyncOperationEntity
 import com.example.data.local.UsuarioDao
+import com.example.data.local.toEntity
 import com.example.data.remote.supabase.AgregarGrupoComunidadParams
+import com.example.data.remote.supabase.BootstrapAdminParams
 import com.example.data.remote.supabase.RegistrarVistaHistoriaParams
 import com.example.data.remote.supabase.SupabaseChatDto
 import com.example.data.remote.supabase.SupabaseClient
@@ -37,6 +39,7 @@ import com.example.data.remote.supabase.SupabaseInvitacionDto
 import com.example.data.remote.supabase.SupabaseMensajeChatDto
 import com.example.data.remote.supabase.SupabasePublicacionDto
 import com.example.data.remote.supabase.SupabaseRealtimeSync
+import com.example.data.remote.supabase.SupabaseUsuarioDto
 import com.example.data.sync.ChatCreatePayload
 import com.example.data.sync.ComentarioCreatePayload
 import com.example.data.sync.ComunidadAddGrupoPayload
@@ -353,6 +356,31 @@ class SyncManager @Inject constructor(
             val usuarioVinculado = usuarioDao.obtenerPorRemoteUid(remoteUid)
                 ?: usuarioDao.obtenerPorUid(remoteUid)
             val localUidActivo = usuarioVinculado?.uid ?: sesionLocalDao.obtenerUid() ?: remoteUid
+
+            if (session.email.equals(Constantes.construirEmailSintetico(PasswordHasher.INITIAL_ADMIN_USERNAME), ignoreCase = true)) {
+                val adminLocal = usuarioDao.obtenerPorUid(PasswordHasher.INITIAL_ADMIN_UID)
+                if (adminLocal != null && (!adminLocal.esCuentaRemota || adminLocal.remoteUid != remoteUid)) {
+                    runCatching {
+                        val remoto = supabase.rpc<BootstrapAdminParams, SupabaseUsuarioDto>(
+                            functionName = Constantes.RPC_BOOTSTRAP_ADMIN,
+                            params = BootstrapAdminParams(
+                                username = PasswordHasher.INITIAL_ADMIN_USERNAME,
+                                nombreVisible = adminLocal.nombreVisible ?: PasswordHasher.INITIAL_ADMIN_NOMBRE_VISIBLE
+                            )
+                        ).toDomain()
+                        val entity = adminLocal.copy(
+                            rol = remoto.rol.name,
+                            activo = remoto.activo,
+                            esCuentaRemota = true,
+                            remoteUid = remoteUid,
+                            syncStatus = SyncStatus.SINCRONIZADO.name,
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                        usuarioDao.upsert(entity)
+                        perfilPublicoDao.upsert(entity.toPerfilPublicoEntity())
+                    }
+                }
+            }
 
             // Fase 1: Subidas multimedia pendientes en Supabase Storage
             for (upload in uploadsIniciales) {

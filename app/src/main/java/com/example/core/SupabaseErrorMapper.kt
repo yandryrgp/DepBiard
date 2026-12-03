@@ -126,8 +126,16 @@ object SupabaseErrorMapper {
                 DeptBoardException.SinPermiso("Ya existe un administrador registrado en el servidor.")
             upperMsg.contains("AUTENTICACION_REQUERIDA") || statusCode == 401 ->
                 DeptBoardException.AutenticacionRequerida()
-            upperMsg.contains("SIN_PERMISO") || code == "42501" || statusCode == 403 ->
+            upperMsg.contains("ROW-LEVEL SECURITY") || code == "42501" ->
+                DeptBoardException.SinPermiso(
+                    "Permiso denegado en Supabase (RLS): asegúrate de haber ejecutado supabase/schema.sql y vinculado tu usuario. ($msg)"
+                )
+            upperMsg.contains("SIN_PERMISO") ->
                 DeptBoardException.SinPermiso()
+            statusCode == 403 ->
+                DeptBoardException.SinPermiso(
+                    "Acceso denegado por Supabase (HTTP 403). ${msg.ifBlank { "Verifica supabase/schema.sql y que tu cuenta esté vinculada." }}"
+                )
             code == "invalid_credentials" ||
                 upperMsg.contains("INVALID LOGIN CREDENTIALS") ->
                 DeptBoardException.CredencialesInvalidas()
@@ -137,7 +145,16 @@ object SupabaseErrorMapper {
                 DeptBoardException.ErrorRemoto(
                     statusCode,
                     code,
-                    "Tu servidor Supabase requiere confirmación por correo. Activa GOTRUE_MAILER_AUTOCONFIRM=true."
+                    "Tu proyecto Supabase requiere confirmación por correo. Desactiva 'Confirm email' en Authentication → Providers → Email."
+                )
+            upperMsg.contains("DOES NOT EXIST") ||
+                upperMsg.contains("COULD NOT FIND THE TABLE") ||
+                upperMsg.contains("COULD NOT FIND THE FUNCTION") ||
+                upperMsg.contains("BUCKET NOT FOUND") ->
+                DeptBoardException.ErrorRemoto(
+                    statusCode,
+                    code,
+                    "Falta crear tablas, funciones o el bucket en Supabase: ejecuta supabase/schema.sql en el SQL Editor. ($msg)"
                 )
             statusCode == 404 ->
                 DeptBoardException.ErrorRemoto(statusCode, code, "Recurso o función no encontrado en Supabase ($msg).")

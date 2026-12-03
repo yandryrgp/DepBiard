@@ -30,7 +30,7 @@ import javax.inject.Singleton
         SyncOperationEntity::class,
         PendingUploadEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -183,6 +183,16 @@ abstract class DeptBoardDatabase : RoomDatabase() {
                     )
                     """.trimIndent()
                 )
+            }
+        }
+
+        /**
+         * Migración no destructiva 3 -> 4: registra el creador de cada chat/canal.
+         * Los chats históricos quedan con creador NULL y no se pueden eliminar desde clientes.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chats` ADD COLUMN `creadorId` TEXT")
             }
         }
     }

@@ -112,6 +112,7 @@ fun PerfilScreen(
     val logsDiagnostico by viewModel.logsDiagnostico.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var mostrarDialogoPass by remember { mutableStateOf(false) }
+    var mostrarDialogoQuitarFoto by remember { mutableStateOf(false) }
     var mostrarDialogoVincular by remember { mutableStateOf(false) }
     var mostrarDialogoDiagnostico by remember { mutableStateOf(false) }
 
@@ -132,6 +133,28 @@ fun PerfilScreen(
     ) { uri ->
         val uid = usuarioActual?.uid ?: return@rememberLauncherForActivityResult
         uri?.let { viewModel.subirFotoPerfil(uid, it, usuarioActual.nombreVisible) }
+    }
+
+    if (mostrarDialogoQuitarFoto) {
+        AlertDialog(
+            onDismissRequest = { mostrarDialogoQuitarFoto = false },
+            title = { Text("Quitar foto de perfil") },
+            text = { Text("Tu perfil volverá a mostrar las iniciales de tu nombre. ¿Continuar?") },
+            confirmButton = {
+                Button(
+                    enabled = !state.cargandoGuardado,
+                    onClick = {
+                        viewModel.quitarFotoPerfil(usuarioActual?.nombreVisible)
+                        mostrarDialogoQuitarFoto = false
+                    }
+                ) { Text("Quitar foto") }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarDialogoQuitarFoto = false }) {
+                    Text(stringResource(R.string.accion_cancelar))
+                }
+            }
+        )
     }
 
     if (mostrarDialogoPass) {
@@ -294,6 +317,18 @@ fun PerfilScreen(
                             Icon(Icons.Filled.CameraAlt, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(stringResource(R.string.perfil_cambiar_foto))
+                        }
+
+                        if (!usuarioActual?.fotoUrl.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = { mostrarDialogoQuitarFoto = true },
+                                enabled = !state.cargandoGuardado && state.progresoFoto == null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Quitar foto de perfil")
+                            }
                         }
 
                         state.progresoFoto?.let { pct ->

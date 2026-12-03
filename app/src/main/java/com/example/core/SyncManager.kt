@@ -242,12 +242,8 @@ class SyncManager @Inject constructor(
             )
         }
 
-        if (networkMonitor.estaConectadoAhora() &&
-            supabase.config.estaConfigurado &&
-            supabase.currentUserId != null
-        ) {
-            scope.launch { procesarCola() }
-        }
+        // La ejecución inmediata queda a cargo de WorkManager. No lanzar además
+        // procesarCola() aquí: duplicaba el mismo lote fuera del ciclo del Worker.
     }
 
     private fun programarTrabajoPeriodico() {

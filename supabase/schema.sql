@@ -67,10 +67,15 @@ CREATE TABLE IF NOT EXISTS public.chats (
     tipo text NOT NULL CHECK (tipo IN ('GENERAL', 'EQUIPO', 'COMUNIDAD')),
     miembros uuid[] NOT NULL DEFAULT '{}',
     comunidad_id text,
+    creador_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
     ultimo_mensaje_texto text,
     ultimo_mensaje_millis bigint NOT NULL DEFAULT 0,
     ultimo_mensaje_autor_id uuid
 );
+
+-- Compatibilidad con instalaciones existentes: identifica al creador de chats/canales nuevos.
+ALTER TABLE public.chats
+    ADD COLUMN IF NOT EXISTS creador_id uuid REFERENCES auth.users(id) ON DELETE SET NULL;
 
 CREATE TABLE IF NOT EXISTS public.mensajes_chat (
     id text PRIMARY KEY,
@@ -523,7 +528,12 @@ CREATE POLICY chats_update ON public.chats
 
 DROP POLICY IF EXISTS chats_delete ON public.chats;
 CREATE POLICY chats_delete ON public.chats
-    FOR DELETE USING (public.es_admin());
+    FOR DELETE USING (
+        public.es_usuario_activo()
+        AND creador_id = auth.uid()
+        AND tipo IN ('EQUIPO', 'COMUNIDAD')
+        AND id <> 'general'
+    );
 
 -- mensajes_chat
 DROP POLICY IF EXISTS mensajes_select ON public.mensajes_chat;

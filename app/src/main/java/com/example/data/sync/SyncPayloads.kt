@@ -43,7 +43,8 @@ data class ChatCreatePayload(
     val nombre: String,
     val tipo: String,
     val miembros: List<String>,
-    val comunidadId: String? = null
+    val comunidadId: String? = null,
+    val creadorId: String? = null
 )
 
 @Serializable

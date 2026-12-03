@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,43 +58,48 @@ class DataStoreSupabaseSessionStore @Inject constructor(
 
     @Volatile
     private var cargado = false
+    private val loadMutex = Mutex()
 
     override val currentSession: SupabaseAuthSession?
         get() = _sessionFlow.value
 
     init {
         scope.launch {
-            cargarDesdeDisk()
+            awaitLoaded()
         }
     }
 
-    override suspend fun awaitLoaded(): SupabaseAuthSession? {
-        if (!cargado) {
-            cargarDesdeDisk()
-        }
-        return _sessionFlow.value
+    override suspend fun awaitLoaded(): SupabaseAuthSession? = loadMutex.withLock {
+        if (!cargado) cargarDesdeDisk()
+        _sessionFlow.value
     }
 
     override suspend fun saveSession(session: SupabaseAuthSession) {
-        _sessionFlow.value = session
-        cargado = true
-        context.supabaseAuthDataStore.edit { prefs ->
-            prefs[KEY_ACCESS_TOKEN] = session.accessToken
-            prefs[KEY_REFRESH_TOKEN] = session.refreshToken
-            prefs[KEY_USER_ID] = session.userId
-            if (session.email != null) {
-                prefs[KEY_EMAIL] = session.email
-            } else {
-                prefs.remove(KEY_EMAIL)
+        loadMutex.withLock {
+            // Serializa la carga inicial con los inicios de sesión/renovaciones:
+            // una lectura tardía del disco no debe sobrescribir una sesión nueva.
+            _sessionFlow.value = session
+            cargado = true
+            context.supabaseAuthDataStore.edit { prefs ->
+                prefs[KEY_ACCESS_TOKEN] = session.accessToken
+                prefs[KEY_REFRESH_TOKEN] = session.refreshToken
+                prefs[KEY_USER_ID] = session.userId
+                if (session.email != null) {
+                    prefs[KEY_EMAIL] = session.email
+                } else {
+                    prefs.remove(KEY_EMAIL)
+                }
+                prefs[KEY_EXPIRES_AT] = session.expiresAtEpochSec
             }
-            prefs[KEY_EXPIRES_AT] = session.expiresAtEpochSec
         }
     }
 
     override suspend fun clearSession() {
-        _sessionFlow.value = null
-        cargado = true
-        context.supabaseAuthDataStore.edit { it.clear() }
+        loadMutex.withLock {
+            _sessionFlow.value = null
+            cargado = true
+            context.supabaseAuthDataStore.edit { it.clear() }
+        }
     }
 
     private suspend fun cargarDesdeDisk() {

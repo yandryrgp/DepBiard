@@ -517,6 +517,7 @@ CREATE POLICY chats_insert ON public.chats
     FOR INSERT WITH CHECK (
         public.es_usuario_activo()
         AND (tipo <> 'GENERAL' OR id = 'general')
+        AND (tipo = 'GENERAL' OR creador_id = auth.uid())
         AND (public.es_admin() OR auth.uid() = ANY(miembros))
     );
 
@@ -534,6 +535,26 @@ CREATE POLICY chats_delete ON public.chats
         AND tipo IN ('EQUIPO', 'COMUNIDAD')
         AND id <> 'general'
     );
+
+-- El creador es inmutable: un miembro no puede apropiarse de un chat para borrarlo.
+CREATE OR REPLACE FUNCTION public.proteger_creador_chat()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $
+BEGIN
+    IF OLD.creador_id IS DISTINCT FROM NEW.creador_id THEN
+        RAISE EXCEPTION 'EL_CREADOR_DEL_CHAT_NO_SE_PUEDE_CAMBIAR';
+    END IF;
+    RETURN NEW;
+END;
+$;
+
+DROP TRIGGER IF EXISTS trg_proteger_creador_chat ON public.chats;
+CREATE TRIGGER trg_proteger_creador_chat
+    BEFORE UPDATE OF creador_id ON public.chats
+    FOR EACH ROW
+    EXECUTE FUNCTION public.proteger_creador_chat();
 
 -- mensajes_chat
 DROP POLICY IF EXISTS mensajes_select ON public.mensajes_chat;

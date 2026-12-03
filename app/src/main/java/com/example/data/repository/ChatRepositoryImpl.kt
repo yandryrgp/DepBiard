@@ -41,6 +41,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -78,7 +79,7 @@ class ChatRepositoryImpl @Inject constructor(
             ) { remoteUid, conectado -> remoteUid to conectado }
                 .flatMapLatest { (remoteUid, conectado) ->
                     if (conectado && supabase.config.estaConfigurado && remoteUid != null) {
-                        realtimeSync.observarRefrescosTabla(Constantes.TABLA_CHATS)
+                        realtimeSync.observarRefrescosTabla(Constantes.TABLA_CHATS).conflate()
                     } else {
                         emptyFlow()
                     }
@@ -137,7 +138,7 @@ class ChatRepositoryImpl @Inject constructor(
                         remoteUid != null &&
                         chatId.isNotBlank()
                     ) {
-                        realtimeSync.observarRefrescosTabla(Constantes.TABLA_MENSAJES_CHAT)
+                        realtimeSync.observarRefrescosTabla(Constantes.TABLA_MENSAJES_CHAT).conflate()
                     } else {
                         emptyFlow()
                     }

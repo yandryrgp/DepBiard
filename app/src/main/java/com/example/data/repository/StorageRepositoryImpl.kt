@@ -1,6 +1,10 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.core.Constantes
@@ -22,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -65,7 +70,8 @@ class StorageRepositoryImpl @Inject constructor(
             parentId = chatId,
             rutaStorage = ruta,
             uri = uri,
-            tamanoMaximoBytes = Constantes.MAX_IMAGE_SIZE_BYTES
+            tamanoMaximoBytes = Constantes.MAX_IMAGE_SIZE_BYTES,
+            comprimirImagen = true
         )
     }
 
@@ -100,7 +106,8 @@ class StorageRepositoryImpl @Inject constructor(
         parentId: String?,
         rutaStorage: String,
         uri: Uri,
-        tamanoMaximoBytes: Long
+        tamanoMaximoBytes: Long,
+        comprimirImagen: Boolean = false
     ): Flow<EstadoSubida> = channelFlow {
         val tamano = obtenerTamanoArchivo(uri)
         if (tamano != null && tamano > tamanoMaximoBytes) {
@@ -113,7 +120,11 @@ class StorageRepositoryImpl @Inject constructor(
 
         // Guardar siempre copia persistente en filesDir/deptboard_media para soportar modo offline y reintentos
         val archivoLocal = withContext(Dispatchers.IO) {
-            guardarCopiaLocal(rutaStorage, uri, tamanoMaximoBytes)
+            if (comprimirImagen) {
+                guardarImagenChatOptimizada(rutaStorage, uri, tamanoMaximoBytes)
+            } else {
+                guardarCopiaLocal(rutaStorage, uri, tamanoMaximoBytes)
+            }
         }
         if (archivoLocal == null) {
             send(EstadoSubida.Error("No se pudo guardar el archivo localmente o supera el límite permitido."))
@@ -205,6 +216,111 @@ class StorageRepositoryImpl @Inject constructor(
                 "image/jpeg"
             }
         }
+    }
+
+    /**
+     * Reduce las fotos del chat antes de copiarlas a la cola persistente y subirlas.
+     * Limita el lado mayor a 1600 px y codifica JPEG con calidad 82 para reducir
+     * notablemente el tráfico móvil sin degradar excesivamente la imagen.
+     */
+    private fun guardarImagenChatOptimizada(
+        rutaRelativa: String,
+        uriOrigen: Uri,
+        tamanoMaximoBytes: Long
+    ): File? {
+        val dirBase = File(context.filesDir, "deptboard_media")
+        val destino = File(dirBase, rutaRelativa)
+        destino.parentFile?.mkdirs()
+
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uriOrigen)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            } ?: return@runCatching null
+
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return@runCatching guardarCopiaLocal(rutaRelativa, uriOrigen, tamanoMaximoBytes)
+            }
+
+            val maxDimension = 1600
+            var sampleSize = 1
+            while (bounds.outWidth / (sampleSize * 2) >= maxDimension &&
+                bounds.outHeight / (sampleSize * 2) >= maxDimension
+            ) {
+                sampleSize *= 2
+            }
+
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = context.contentResolver.openInputStream(uriOrigen)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            } ?: return@runCatching guardarCopiaLocal(rutaRelativa, uriOrigen, tamanoMaximoBytes)
+
+            var bitmapFinal: Bitmap = bitmap
+            var bitmapRotado: Bitmap? = null
+            try {
+                val orientacion = context.contentResolver.openInputStream(uriOrigen)?.use {
+                    ExifInterface(it).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                } ?: ExifInterface.ORIENTATION_NORMAL
+
+                val matriz = Matrix().apply {
+                    when (orientacion) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                        ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                        ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+                        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                        ExifInterface.ORIENTATION_TRANSPOSE -> {
+                            postRotate(90f)
+                            postScale(-1f, 1f)
+                        }
+                        ExifInterface.ORIENTATION_TRANSVERSE -> {
+                            postRotate(270f)
+                            postScale(-1f, 1f)
+                        }
+                    }
+                }
+                if (!matriz.isIdentity) {
+                    bitmapRotado = Bitmap.createBitmap(
+                        bitmap, 0, 0, bitmap.width, bitmap.height, matriz, true
+                    )
+                    bitmapFinal = bitmapRotado!!
+                }
+
+                val factor = minOf(1f, maxDimension.toFloat() / maxOf(bitmapFinal.width, bitmapFinal.height))
+                val salida = if (factor < 1f) {
+                    Bitmap.createScaledBitmap(
+                        bitmapFinal,
+                        (bitmapFinal.width * factor).toInt().coerceAtLeast(1),
+                        (bitmapFinal.height * factor).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    bitmapFinal
+                }
+
+                try {
+                    FileOutputStream(destino).use { output ->
+                        if (!salida.compress(Bitmap.CompressFormat.JPEG, 82, output)) {
+                            destino.delete()
+                            return@runCatching guardarCopiaLocal(rutaRelativa, uriOrigen, tamanoMaximoBytes)
+                        }
+                    }
+                    if (destino.length() > tamanoMaximoBytes) {
+                        destino.delete()
+                        return@runCatching null
+                    }
+                    if (destino.exists() && destino.length() > 0L) destino else null
+                } finally {
+                    if (salida !== bitmapFinal && salida !== bitmap) salida.recycle()
+                }
+            } finally {
+                if (bitmapRotado != null && bitmapRotado !== bitmap) bitmapRotado.recycle()
+                bitmap.recycle()
+            }
+        }.getOrNull()
     }
 
     private fun guardarCopiaLocal(
